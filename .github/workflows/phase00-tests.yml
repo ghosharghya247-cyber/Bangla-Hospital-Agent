@@ -1,0 +1,50 @@
+name: Prototype tests
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  STT_BACKEND: mock
+  TTS_BACKEND: mock
+  INTENT_BACKEND: rules
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: demo
+          POSTGRES_PASSWORD: local_demo_only
+          POSTGRES_DB: hospital
+        ports:
+          - "127.0.0.1:5433:5432"
+        options: >-
+          --health-cmd "pg_isready -U demo -d hospital"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      TEST_POSTGRES_URL: postgresql+psycopg://demo:local_demo_only@127.0.0.1:5433/hospital
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q --postgres

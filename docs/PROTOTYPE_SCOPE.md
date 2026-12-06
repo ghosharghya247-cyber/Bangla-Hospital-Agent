@@ -1,0 +1,19 @@
+# Prototype scope and implementation status
+
+The active profile is the free, local starter with synthetic data. The original SRS defines v1 requirements and the original roadmap records proposals. The current project authorization defers hosted/free-tier services, public SIP, real phone and SMS traffic, real patient data and hospital deployment until local validation and separate approval. The local phase files govern sequencing. See the [SRS traceability and backlog](PHASE_00_TRACEABILITY.md), [decision register](PHASE_00_DECISIONS.md) and [Phase 00 evidence](BUILD_LOG.md#phase-00--requirements-and-preparation).
+
+| Area | Current prototype inventory | Remaining work |
+|---|---|---|
+| Core API and data | Implemented: FastAPI, SQLAlchemy Core schema, two synthetic hospitals, doctors/sessions, patients, calls/turns, holds/bookings/mock SMS | Alembic, richer SRS entities, normalized schedules, audit, lifecycle, RBAC and RLS |
+| Booking | Guided Bengali dialogue, explicit text confirmation, readback, transaction, unique serial, expiry, duplicate confirmation protection and simulated SMS. Structured input accepts Bengali digits, common spoken number forms and a uniquely matching offered date. | Expired holds consume serial/capacity. Reclaim policy, verified phone, RH codes, age/DOB, manual queue, leave, edits, idempotency for all turns and optional multi-patient booking. |
+| Voice | Opt-in typed faster-whisper, eSpeak NG and local Ollama adapters. Local CPU Whisper, eSpeak NG and Qwen3 4B ran on the M4. Local uploads accept common formats including M4A, MP3, FLAC, Ogg, WebM and WAV. Affirmative audio requires typed confirmation. | Verify spoken intent on independent synthetic audio, check native-listener voice quality and accents, and measure CUDA on suitable hardware. Microphone/SIP, streaming, barge-in, fallback and recording remain open. |
+| Safety | Restricted deterministic replies, fixed emergency/refusal triggers, escalation on uncertainty | Comprehensive safety routing, safe scope recognition, emergency data from configuration, callback window, adverse-case tests |
+| Dashboard | Plain HTML/JS preview, call history, transcript, mark handled, mock SMS and booking lists | React/TS, full auth, overview, filters/pagination, request workflow, config CRUD, media playback, actual audit, accessibility |
+| Telephony | Not implemented | Asterisk/Linphone LAN-only bridge and SIPp validation |
+| Background jobs | One `SIMULATED` SMS row written with the booking. No network. | Fake gateway with delivery/failure state, transactional outbox worker, Valkey/Celery when needed, retry deduplication |
+| Security | SQL tenant filters and scoped FKs (partial); no real auth; local only | Keycloak, token validation, RLS, role checks, access logging, retention, recording protection |
+| Deployment and tests | SQLite initialization, test suite and ASGI demo verified in Python 3.12. Compose reviewed statically. Manual CI workflow and opt-in PostgreSQL tests authored locally. | Live HTTP quickstart, browser walkthrough, Compose startup, PostgreSQL integration/concurrency, hosted CI run, observability and backup/restore |
+
+The starter uses plain HTML/JS, `create_all`, UUID patient IDs, one booking per call and tomorrow/next-day seed slots. Abandoned and cancelled holds keep the reserved serial and capacity in that dated session. Current API tenant selection is an unauthenticated demo header. The schema lacks complete tenant-aware relationships, including the SMS-to-booking foreign key. Keep the demo on loopback. `STT_BACKEND=mock` bypasses STT and `TTS_BACKEND=mock` returns text. SIP, recording, streaming, real SMS, verified staff identity and production NFRs remain open. Test only with fabricated names and numbers.
+
+Phase 01 includes synthetic text and speech measurements on the M4. The booking upload accuracy gate remains open. See the [Phase 01 result and acceptance checklist](voice-benchmark.md).

@@ -1,0 +1,168 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bangla hospital agent · local lab</title><style>
+body{font:16px system-ui,sans-serif;background:#f2f5f7;color:#172b35;max-width:1100px;margin:32px auto;padding:0 16px}header{border-bottom:2px solid #1c766e;margin-bottom:18px}h1{font-size:27px}h2{font-size:18px}main{display:grid;grid-template-columns:1fr 1fr;gap:18px}section{background:white;border:1px solid #d4e0e4;border-radius:10px;padding:20px}button,input,select{font:inherit;padding:9px;border:1px solid #aabdc4;border-radius:6px;margin:4px 0}button{background:#17675f;color:white;cursor:pointer}button:disabled{opacity:.55;cursor:wait}input[type=text]{width:95%}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f0f5f5;padding:12px;max-height:340px;overflow:auto}.note{color:#82510b}#chat{min-height:180px;max-height:400px;overflow:auto}p{line-height:1.5}@media(max-width:750px){main{grid-template-columns:1fr}}</style>
+<header><h1>Bangla hospital agent <small>· Local prototype</small></h1><p class="note">Synthetic data only. No actual appointments, calls or SMS. Tenant selector is not login.</p><label>Demo hospital <select id="tenant"><option>demo-a</option><option>demo-b</option></select></label></header><main><section><h2>Call simulator</h2><button id="start" type="button">Start new call</button><p id="call-status" role="status"></p><div id="chat" aria-live="polite"></div><form id="form"><input id="input" type="text" maxlength="500" placeholder="সিরিয়াল বুক করতে চাই" required><button id="send-text">Send turn</button></form><p>Upload synthetic audio up to 30 seconds and 2 MB when Whisper is enabled.</p><input type="file" id="audio-file" accept="audio/*,.aac,.aif,.aiff,.caf,.flac,.m4a,.mp3,.mp4,.ogg,.opus,.wav,.webm,.wma" aria-label="Audio recording"><button id="audio">Send audio</button><audio id="player" controls></audio><p id="error" role="alert"></p></section><section><h2>Front desk preview</h2><button id="refresh">Refresh</button><p id="count"></p><p id="preview-error" role="status"></p><div id="history"></div><h2>Transcript</h2><pre id="detail"></pre><h2>Bookings</h2><pre id="bookings"></pre><h2>Mock SMS log</h2><pre id="sms"></pre></section></main><script>
+const $ = id => document.getElementById(id);
+let callId = null;
+let busy = false;
+let previewRequest = 0;
+
+async function api(path, body, tenant = $('tenant').value) {
+  let response;
+  try {
+    response = await fetch('/api/' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Demo-Tenant': tenant},
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  } catch {
+    throw Error('Cannot reach the local server. Keep Uvicorn running and open http://127.0.0.1:8000.');
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw Error(typeof error?.detail === 'string' ? error.detail : `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
+function line(who, text) {
+  const message = document.createElement('p');
+  message.textContent = who + ': ' + text;
+  $('chat').append(message);
+  message.scrollIntoView({block: 'nearest'});
+}
+
+async function loadPreview() {
+  const request = ++previewRequest;
+  const tenant = $('tenant').value;
+  $('preview-error').textContent = '';
+  try {
+    const [history, bookings, sms] = await Promise.all([
+      api('calls', undefined, tenant),
+      api('bookings', undefined, tenant),
+      api('sms', undefined, tenant)
+    ]);
+    if (request !== previewRequest) return;
+    $('count').textContent = 'Open escalations: ' + history.filter(
+      call => call.outcome === 'ESCALATED' && !call.handled
+    ).length;
+    $('history').replaceChildren();
+    for (const call of history) {
+      const row = document.createElement('div');
+      const view = document.createElement('button');
+      view.textContent = call.outcome + ' · ' + call.id.slice(0, 8);
+      view.onclick = async () => {
+        try {
+          const detail = await api('calls/' + call.id, undefined, tenant);
+          if (tenant === $('tenant').value) $('detail').textContent = JSON.stringify(detail, null, 2);
+        } catch (error) {
+          if (tenant === $('tenant').value) $('preview-error').textContent = error.message;
+        }
+      };
+      row.append(view);
+      if (call.outcome === 'ESCALATED' && !call.handled) {
+        const handle = document.createElement('button');
+        handle.textContent = 'Mark handled';
+        handle.onclick = async () => {
+          handle.disabled = true;
+          try {
+            await api('calls/' + call.id + '/handled', {}, tenant);
+            if (tenant === $('tenant').value) void loadPreview();
+          } catch (error) {
+            if (tenant === $('tenant').value) $('preview-error').textContent = error.message;
+          } finally {
+            handle.disabled = false;
+          }
+        };
+        row.append(handle);
+      }
+      $('history').append(row);
+    }
+    $('bookings').textContent = JSON.stringify(bookings, null, 2);
+    $('sms').textContent = JSON.stringify(sms, null, 2);
+  } catch (error) {
+    if (request === previewRequest) $('preview-error').textContent = error.message;
+  }
+}
+
+async function runTurn(status, action) {
+  if (busy) return;
+  busy = true;
+  for (const id of ['tenant', 'start', 'send-text', 'audio', 'audio-file']) $(id).disabled = true;
+  $('call-status').textContent = status;
+  $('error').textContent = '';
+  try {
+    await action();
+    void loadPreview();
+  } catch (error) {
+    $('error').textContent = error.message;
+  } finally {
+    busy = false;
+    $('call-status').textContent = '';
+    for (const id of ['tenant', 'start', 'send-text', 'audio', 'audio-file']) $(id).disabled = false;
+  }
+}
+
+async function startCall() {
+  const call = await api('calls', {});
+  callId = call.call_id;
+  $('chat').replaceChildren();
+  line('Agent', call.reply);
+}
+
+function setReplyAudio(base64) {
+  const player = $('player');
+  if (base64) {
+    player.src = 'data:audio/wav;base64,' + base64;
+  } else {
+    player.removeAttribute('src');
+    player.load();
+  }
+}
+
+$('start').onclick = () => runTurn('Starting call…', async () => {
+  await startCall();
+  setReplyAudio();
+});
+$('form').onsubmit = event => {
+  event.preventDefault();
+  const text = $('input').value.trim();
+  if (!text) return;
+  return runTurn('Sending text…', async () => {
+    if (!callId) await startCall();
+    const result = await api('calls/' + callId + '/turn', {text});
+    line('Caller', text);
+    line('Agent', result.reply);
+    if (result.stage === 'done') callId = null;
+    $('input').value = '';
+    setReplyAudio();
+  });
+};
+$('audio').onclick = () => runTurn('Transcribing audio locally. This can take up to a minute.', async () => {
+  const file = $('audio-file').files[0];
+  if (!file || !file.size || file.size > 2000000) throw Error('Choose an audio file up to 2 MB');
+  if (!callId) await startCall();
+  const encoded = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = () => reject(Error('Could not read the audio file'));
+    reader.readAsDataURL(file);
+  });
+  const result = await api('calls/' + callId + '/audio', {audio_base64: encoded});
+  line('Caller (STT)', result.recognized);
+  line('Agent', result.reply);
+  if (result.stage === 'done') callId = null;
+  setReplyAudio(result.wav_base64);
+  if (result.tts_error) $('error').textContent = result.tts_error;
+});
+$('refresh').onclick = loadPreview;
+$('tenant').onchange = () => {
+  callId = null;
+  $('error').textContent = '';
+  $('chat').replaceChildren();
+  $('history').replaceChildren();
+  for (const id of ['detail', 'count', 'bookings', 'sms']) $(id).textContent = '';
+  setReplyAudio();
+  void loadPreview();
+};
+void loadPreview();
+</script></html>

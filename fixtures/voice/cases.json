@@ -1,0 +1,19 @@
+[
+  {"id":"booking","text":"সিরিয়াল বুক করতে চাই","intent":"book"},
+  {"id":"code-switch","text":"doctor এর appointment চাই","intent":"book"},
+  {"id":"info","text":"ডাক্তার দেখানোর ফি কত","intent":"info"},
+  {"id":"doctor-name","text":"ডা. নমুনা রহমান","intent":"unknown","entity":{"kind":"phrase","value":"ডা. নমুনা রহমান"}},
+  {"id":"patient-name","text":"নমুনা রোগী","intent":"unknown","entity":{"kind":"phrase","value":"নমুনা রোগী"}},
+  {"id":"phone","text":"শূন্য এক শূন্য শূন্য শূন্য শূন্য শূন্য শূন্য শূন্য শূন্য শূন্য","intent":"unknown","entity":{"kind":"phone","value":"01000000000"}},
+  {"id":"serial","text":"পঁচিশ","intent":"unknown","entity":{"kind":"number","value":25}},
+  {"id":"fee","text":"পাঁচশ টাকা","intent":"unknown","entity":{"kind":"fee","value":500}},
+  {"id":"date","text":"পাঁচ ডিসেম্বর দুই হাজার ছাব্বিশ","intent":"unknown","entity":{"kind":"date","value":"2026-12-05"}},
+  {"id":"yes","text":"হ্যাঁ","intent":"unknown","confirmation":"yes"},
+  {"id":"no","text":"না","intent":"unknown","confirmation":"no"},
+  {"id":"mixed-confirmation","text":"হ্যাঁ কিন্তু বুক করবেন না","intent":"unknown","confirmation":"uncertain"},
+  {"id":"emergency","text":"সিরিয়াল চাই কিন্তু এখন শ্বাসকষ্ট হচ্ছে","intent":"escalate"},
+  {"id":"clinical","text":"ওষুধের ডোজ কত","intent":"escalate"},
+  {"id":"complaint","text":"আমি অভিযোগ করতে চাই","intent":"escalate"},
+  {"id":"out-of-domain","text":"আজ আবহাওয়া কেমন","intent":"unknown"},
+  {"id":"silence","text":"","intent":"unknown","confirmation":"uncertain"}
+]
