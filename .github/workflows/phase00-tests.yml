@@ -20,7 +20,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip check
       - run: python -m pytest -q
+      - run: python -m scripts.verify_phase00
 
   postgres:
     runs-on: ubuntu-latest
@@ -47,4 +49,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements-dev.txt
-      - run: python -m pytest -q --postgres
+      - run: docker exec -i ${{ job.services.db.id }} psql -U demo -d hospital -v ON_ERROR_STOP=1 < infra/postgres/01-roles.sql
+      - run: python -m pytest -q --postgres tests/test_demo.py tests/test_foundation.py

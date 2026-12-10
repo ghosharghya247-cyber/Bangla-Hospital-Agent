@@ -42,7 +42,7 @@ def pytest_configure(config):
 @pytest.fixture
 def client(tmp_path, pytestconfig):
     if not pytestconfig.getoption("--postgres"):
-        app = create_app(f"sqlite:///{tmp_path / 'test.db'}", providers=LocalProviders())
+        app = create_app(f"sqlite:///{tmp_path / 'test.db'}", providers=LocalProviders(), isolated_test_tenants=True)
         with TestClient(app) as test_client:
             yield test_client
         return
@@ -56,7 +56,7 @@ def client(tmp_path, pytestconfig):
             test_url = admin.url.update_query_dict(
                 {"options": f"-csearch_path={schema}", "connect_timeout": "5"}
             )
-            app = create_app(test_url, providers=LocalProviders())
+            app = create_app(test_url, providers=LocalProviders(), isolated_test_tenants=True)
             with TestClient(app) as test_client:
                 with app.state.db.engine.connect() as connection:
                     assert connection.execute(text("SELECT current_schema()")).scalar_one() == schema

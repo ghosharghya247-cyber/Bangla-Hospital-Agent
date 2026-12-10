@@ -62,12 +62,13 @@ def main() -> None:
     from faster_whisper import WhisperModel
 
     onnxruntime.disable_telemetry_events()
-    model_dir, device, compute_type = sys.argv[1:]
+    model_dir, device, compute_type, *options = sys.argv[1:]
     model = WhisperModel(
         model_dir, device=device, compute_type=compute_type, local_files_only=True
     )
     segments, _ = model.transcribe(
-        audio, language="bn", vad_filter=True
+        audio, language="bn", task="transcribe", vad_filter=True,
+        without_timestamps="--without-timestamps" in options,
     )
     print(json.dumps(" ".join(segment.text.strip() for segment in segments).strip()))
 

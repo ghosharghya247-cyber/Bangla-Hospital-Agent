@@ -16,7 +16,7 @@ from app.bangla import normalize_date, normalize_digits, normalize_number, norma
 from app.main import create_app
 from app.providers.config import LocalSettings
 from app.providers.local import LocalProviders, OllamaIntent, ProviderTimeout, ProviderUnavailable, WhisperSTT, run_local
-from scripts.evaluate_voice import evaluate_clip, transcript_scores
+from scripts.evaluate_voice import evaluate_clip, transcript_scores, verify_upload
 from scripts.indicconformer import IndicConformer, main as run_indicconformer
 from scripts.voice_fixtures import CASES, cases, generate
 
@@ -143,7 +143,7 @@ class AudioDouble:
 
 
 def voice_client(tmp_path, providers):
-    return TestClient(create_app(f"sqlite:///{tmp_path / 'voice.db'}", providers=providers))
+    return TestClient(create_app(f"sqlite:///{tmp_path / 'voice.db'}", providers=providers, isolated_test_tenants=True))
 
 
 def test_enabled_upload_validation_and_reply(tmp_path):
@@ -160,6 +160,31 @@ def test_enabled_upload_validation_and_reply(tmp_path):
         assert result.json()["stage"] == "doctor"
         assert result.json()["recognized"] == adapter.text
         assert base64.b64decode(result.json()["wav_base64"]) == WAV_PATH.read_bytes()
+
+
+@pytest.mark.parametrize("transcript", ["doctor এর appointment চাই", "অজানা"])
+def test_upload_benchmark_distinguishes_wav_from_booking(monkeypatch, tmp_path, transcript):
+    class BenchmarkDouble(AudioDouble):
+        def check(self):
+            pass
+
+        def transcribe(self, audio):
+            assert audio == b"synthetic upload bytes"
+            return super().transcribe(audio)
+
+    adapter = BenchmarkDouble(transcript)
+    monkeypatch.setattr("scripts.evaluate_voice.WhisperSTT", lambda _: adapter)
+    monkeypatch.setattr("scripts.evaluate_voice.EspeakTTS", lambda _: adapter)
+    clip = tmp_path / "independent.m4a"
+    clip.write_bytes(b"synthetic upload bytes")
+    result = {}
+    verify_upload(LocalSettings(), SimpleNamespace(clip=clip, fixtures=tmp_path), result)
+    assert result["http_status"] == 200 and result["reply_wav_valid"]
+    if transcript == "অজানা":
+        assert result["errors"] and "booking_outcome" not in result
+    else:
+        assert result["pre_confirmation_empty"] and result["booking_outcome"] == "BOOKED"
+        assert result["serial"] == 1 and result["sms_status"] == "SIMULATED"
 
 
 def test_timeout_does_not_advance_or_log_turn(tmp_path):

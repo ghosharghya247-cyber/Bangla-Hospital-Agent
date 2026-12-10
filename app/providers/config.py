@@ -16,6 +16,7 @@ class LocalSettings(BaseModel):
     whisper_model_dir: Path = Path(".local/models/faster-whisper-small")
     whisper_device: Literal["cpu", "cuda"] = "cpu"
     whisper_compute_type: Literal["int8", "float32", "float16", "int8_float16"] = "int8"
+    whisper_without_timestamps: bool = False
     whisper_timeout_s: float = Field(default=45, gt=0, le=300)
     espeak_timeout_s: float = Field(default=15, gt=0, le=120)
     ollama_timeout_s: float = Field(default=10, gt=0, le=120)

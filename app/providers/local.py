@@ -74,16 +74,17 @@ class WhisperSTT:
                 raise ProviderUnavailable("CTranslate2 CUDA device unavailable")
         return model
 
+    def worker_command(self, model: Path) -> list[str]:
+        command = [
+            sys.executable, "-m", "app.providers.whisper_worker", str(model),
+            self.settings.whisper_device, self.settings.whisper_compute_type,
+        ]
+        if self.settings.whisper_without_timestamps:
+            command.append("--without-timestamps")
+        return command
+
     def transcribe(self, audio: bytes) -> str:
-        model = self.check()
-        result = run_local(
-            [
-                sys.executable, "-m", "app.providers.whisper_worker", str(model),
-                self.settings.whisper_device, self.settings.whisper_compute_type,
-            ],
-            self.settings.whisper_timeout_s,
-            audio,
-        )
+        result = run_local(self.worker_command(self.check()), self.settings.whisper_timeout_s, audio)
         try:
             response = json.loads(result)
         except ValueError as exc:

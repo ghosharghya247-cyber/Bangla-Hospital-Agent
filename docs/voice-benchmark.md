@@ -137,3 +137,56 @@ python -m scripts.evaluate_voice --stage stt --indicconformer-dir .local/models/
 ```
 
 For a single synthetic M4A or WAV, replace the four `--case` selections with `--clip /path/to/test.m4a --reference 'expected Bangla text'`. The IndicConformer path is available only in the benchmark.
+
+## Linux/NVIDIA follow-up
+
+**Phase 01 is conditional.** The Linux host has an AMD Ryzen 7 7700 and an RTX 4070 SUPER. `nvidia-smi` worked in the host terminal with driver `595.112.07` and reported 12,282 MiB total, 316 MiB in use at inspection. The same command failed inside the sandbox. The host reading is an idle snapshot, and CTranslate2 CUDA inference and peak VRAM remain unmeasured.
+
+| Check | Linux result |
+|---|---|
+| Offline suite and text replay | Python 3.12.16, 48 passed, two optional decoder skips and one existing warning. Both decoder checks passed separately in the existing `voice-agent` environment. The seven-turn text replay passed. |
+| Rules intent | 15/16 unique fixtures, or 1,500/1,600 repeated classifications. p50 0.00457 ms, p90 0.00755 ms. The mixed confirmation fixture still matches the initial booking keyword, while the confirmation guard rejects it. |
+| Synthetic audio | Regenerated the clean 16 kHz silence and noisy 8 kHz controls byte for byte. Speech WAV generation and eSpeak latency were blocked by the missing eSpeak NG executable. |
+| Whisper small and enabled upload | CPU/int8 and CUDA/float16 preflights stopped at the missing Python voice dependencies. The local Whisper snapshot was also absent from the configured/default location and checked model cache. No Linux ASR scores or real provider upload result. |
+| Qwen3 | Local Ollama 0.20.4 returned an empty model inventory. Both Qwen3 4B and 8B are unmeasured on Linux. |
+
+With the provider dependencies and a local Whisper snapshot available, run the upload check on the generated booking fixture or supply an independent locally synthesized WAV or M4A that asks to book a serial. The route must return a valid reply WAV and advance to doctor selection. The harness then completes the remaining turns by text and checks that mixed confirmation creates no booking or SMS. A separate affirmative must produce exactly one booking and its simulated SMS. `upload_ms` measures the full in-process upload response for one clip. It does not measure the SRS time to first audible speech.
+
+```bash
+python -m scripts.evaluate_voice --stage upload --out .local/phase01-linux-upload.json
+python -m scripts.evaluate_voice --stage upload --clip /path/to/synthetic-booking.m4a --out .local/phase01-linux-independent-upload.json
+```
+
+Use the [Linux setup guide](../howtorun.md) to provision authorized dependencies and repeat the CPU/CUDA comparison on identical fixtures. Before selecting a recognizer, check independently synthesized booking phrases, exact critical fields, confirmation errors, and the enabled upload. Obtain native Bangla listener assessments of intelligibility and naturalness. The single-voice synthetic corpus and offline text timings leave regional accents, live interruption and SRS latency and accuracy targets open.
+
+## Browser recognition comparison on Linux
+
+This follow-up used the existing fixture phrases and two speakers from the Bengali Piper model. Each recognizer saw the same 10 clean 16 kHz clips per speaker. The four critical fields per speaker were doctor name, patient name, date and phone. The two booking cases were a Bengali phrase and a Bangla-English phrase. Silence and yes/no were also included. These voices share a synthesizer and the corpus does not establish microphone, accent or narrowband performance.
+
+With the locally provisioned Piper and both Whisper snapshots available, run from the repository root in the `hospital-agent` environment:
+
+```bash
+for voice_id in 0 2; do
+  PYTHONPATH=.local/piper-runtime python -m scripts.voice_fixtures \
+    --piper-model .local/models/piper-bn/bn_BD-google-medium.onnx \
+    --piper-speaker "$voice_id" --out ".local/browser-asr/piper-$voice_id"
+  for model in faster-whisper-small bengali-whisper-medium-ct2; do
+    WHISPER_MODEL_DIR=".local/models/$model" WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 \
+      python -m scripts.evaluate_voice --stage stt --profile clean --repeat 1 \
+      --fixtures ".local/browser-asr/piper-$voice_id" \
+      --case booking --case code-switch --case doctor-name --case patient-name \
+      --case date --case phone --case yes --case no --case mixed-confirmation --case silence \
+      --out ".local/browser-asr/$model-piper-$voice_id.json"
+  done
+done
+```
+
+The Bengali candidate is the Apache-2.0 CTranslate2 int8 conversion of the Bengali.AI competition model, revision `32da13b97a574b1265c90cced9c90b440fe4b557`. The downloaded weights have SHA-256 `117fdfa939fc03f0a611ea350c35f7972eec399acec25a735ab43c8113a5713d`. The benchmark ran on a Ryzen 7 7700 with faster-whisper 1.2.1 and CTranslate2 4.9.2. The CPU path needed no CUDA. [Candidate model card](https://huggingface.co/SayedShaun/bengali-whisper-medium-ct2)
+
+| Decoder | Booking intent | Exact critical fields | WER, speakers 0 / 2 | p50 / p90 per speaker |
+|---|---:|---:|---:|---|
+| Whisper Small | 0/4 | 0/8 | 102.8% / 102.8% | 1.90 / 21.14 s and 1.97 / 2.19 s |
+| Bengali-tuned Whisper Medium | 2/4 | 0/8 | 63.9% / 61.1% | 3.10 / 4.05 s and 3.11 / 3.39 s |
+| Bengali-tuned Whisper Medium with `WHISPER_WITHOUT_TIMESTAMPS=1` | 2/4 | 2/8 | 50.0% / 47.2% | 3.12 / 3.57 s and 3.11 / 3.50 s |
+
+Rerun the candidate command with `WHISPER_WITHOUT_TIMESTAMPS=1` to compare text-only decoding. The candidate with that setting captured both fully Bengali booking intents and both dates. It missed both mixed-language requests, both doctor names, both patient names and both phone numbers. It correctly classified 7/8 confirmation and silence controls with zero false affirmatives. Timing includes per-turn process startup and inference. These timings are not browser-to-reply latency measurements. Raw outputs, hashes and per-run errors are under `.local/browser-asr/`.

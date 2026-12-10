@@ -6,19 +6,43 @@ services:
       POSTGRES_PASSWORD: local_demo_only
       POSTGRES_DB: hospital
     ports: ["127.0.0.1:5433:5432"]
-    volumes: ["pgdata:/var/lib/postgresql/data"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/01-roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U demo -d hospital"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U demo -d hospital"]
       interval: 3s
       timeout: 3s
       retries: 15
+  keycloak:
+    profiles: ["phase02"]
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: http://127.0.0.1:8081
+      KC_BOOTSTRAP_ADMIN_USERNAME: local-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: local_keycloak_only
+    ports: ["127.0.0.1:8081:8080"]
+    volumes:
+      - ./infra/keycloak/hospital-demo.json:/opt/keycloak/data/import/hospital-demo.json:ro
+      - identitydata:/opt/keycloak/data
   api:
+    profiles: ["phase02"]
     build: .
     environment:
-      DATABASE_URL: postgresql+psycopg://demo:local_demo_only@db:5432/hospital
+      DATABASE_URL: postgresql+psycopg://bha_api:local_phase02_only@db:5432/hospital
+      OIDC_ISSUER: http://127.0.0.1:8081/realms/hospital-demo
+      OIDC_JWKS_URL: http://keycloak:8080/realms/hospital-demo/protocol/openid-connect/certs
+      TRUSTED_LINES_JSON: "${TRUSTED_LINES_JSON:-}"
+      STT_BACKEND: mock
+      TTS_BACKEND: mock
+      INTENT_BACKEND: rules
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       db:
         condition: service_healthy
+      keycloak:
+        condition: service_started
 volumes:
   pgdata:
+  identitydata:

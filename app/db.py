@@ -45,6 +45,9 @@ class Database:
             except BaseException:
                 c.rollback()
                 raise
+    def transaction(self, _tenant):
+        return self.write()
+
     def seed(self):
         from datetime import datetime, timedelta
         from zoneinfo import ZoneInfo

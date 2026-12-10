@@ -2,6 +2,8 @@
 
 A synthetic-data starting point based on the supplied SRS. Run the booking flow locally before integrating speech and telephony. This is **not a clinical assistant or a deployable hospital service**. Do not enter real patient data, expose the API publicly, or use the demo to book real appointments.
 
+Phases 00 and 01 have been run; the Phase 01 speech gate remains conditional. The current PC is reported to have 16 GB RAM and an RTX 4070 SUPER (12 GB VRAM). The audit saw the GPU on PCI but `nvidia-smi` failed in its environment; verify the driver and CUDA on the host. Previous Mac results are not Linux/GPU benchmarks. See [Linux run instructions](howtorun.md) and [phase prompts](CODEX_PROMPTS.md).
+
 ## 1. Quick start on Ubuntu
 
 Use Python 3.12 (Conda or venv) and run commands from this folder. The default profile requires no model downloads, API keys, Docker, GPU or paid services.
@@ -17,7 +19,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 If using venv instead: `python3.12 -m venv .venv && source .venv/bin/activate`, then install and run the same commands. Open http://127.0.0.1:8000 (UI), http://127.0.0.1:8000/docs (API). The default SQLite database is `.local/demo.db`. Seed dates are calculated at first initialization; if stale, stop the server and move the synthetic DB aside or use a fresh DB path. Never run destructive commands on a real DB.
 
 ### First demonstration
-Select `demo-a`, Start new call, then send these as separate turns:
+Start a new call, then send these as separate turns:
 
 ```text
 সিরিয়াল বুক করতে চাই
@@ -29,19 +31,11 @@ Select `demo-a`, Start new call, then send these as separate turns:
 হ্যাঁ
 ```
 
-After the phone number, inspect Bookings and SMS: both should be empty until `হ্যাঁ` (if there are prior bookings, the counts should not change). After confirmation, a booking and simulated SMS appear, with transcript. Try `না` instead to cancel; try `অভিযোগ` or `ওষুধ` in a new call to see escalation. Use the second demo hospital to see independently scoped data (not authenticated access). No actual SMS goes out. Dates and IDs in the UI are synthetic. Spoken Bengali numbers as words are not yet normalized: use digits in text mode.
+After the phone number, inspect Bookings and SMS: both should be empty until `হ্যাঁ` (if there are prior bookings, the counts should not change). After confirmation, a booking and simulated SMS appear, with transcript. Try `না` instead to cancel; try `অভিযোগ` or `ওষুধ` in a new call to see escalation. The SQLite simulator uses Demo Hospital A. No actual SMS goes out. Dates and IDs in the UI are synthetic. Some Bengali spoken number forms are normalized; use digits for the basic walkthrough and do not assume comprehensive speech coverage.
 
-### Local PostgreSQL option
+### Secured PostgreSQL and local Keycloak
 
-Install Docker Engine and Compose plugin separately if needed. The Compose stack publishes both ports on loopback only. Credentials in compose are disposable test credentials, not safe for deployment.
-
-```bash
-docker compose up --build
-# separate terminal: docker compose ps
-# stop: docker compose down
-```
-
-The API container uses PostgreSQL, data persists in the named volume. Do not run the SQLite server and Compose server on port 8000 together. Docker build and PostgreSQL integration were not run when generating this archive. Phase 0/2/3 prompts require verification. Do not assume SQLite results prove PostgreSQL concurrency.
+The Phase 02 profile uses a fresh database, Alembic migrations and signed staff identities. Follow the [Phase 02 setup and acceptance guide](docs/PHASE_02_LOCAL.md) for the exact commands. Keep the SQLite demo and its existing history separate. Compose ports are loopback only.
 
 ## 2. Optional free speech and LLM (after smoke test)
 
@@ -55,7 +49,13 @@ DATABASE_URL="sqlite:///$phase01_demo_dir/demo.db" \
   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Whisper reads the local snapshot with offline mode enabled and uses CPU/int8 by default. Select **Send audio** to upload synthetic M4A (including Mac Voice Memos exports), MP3, AAC, FLAC, Ogg/Opus, WebM, AIFF, or WAV. Each turn allows up to 30 seconds of audio and 2 MB in the UI. The available formats depend on the local decoder. When eSpeak succeeds, the reply includes a Bengali WAV. Enter the final affirmative confirmation in the text form. Optional Ollama classification expects a local Qwen3 tag at a literal loopback address and a cloud-disabled daemon. Streaming, SIP and microphone capture remain outside this demo.
+Whisper reads the local snapshot with offline mode enabled and uses CPU/int8 by default. CUDA can be tested with `WHISPER_DEVICE=cuda WHISPER_COMPUTE_TYPE=float16` after checking the driver and compatible runtime libraries. GPU availability and recognition quality are not yet verified on this PC. Select **Send audio** to upload synthetic M4A, MP3, AAC, FLAC, Ogg/Opus, WebM, AIFF, or WAV. Each turn allows up to 30 seconds of audio and 2 MB in the UI. The available formats depend on the local decoder. When eSpeak succeeds, the reply includes a Bengali WAV. Enter the final affirmative confirmation in the text form. Optional Ollama classification expects a local Qwen3 tag at a literal loopback address and a cloud-disabled daemon. Streaming, SIP and microphone capture remain outside this demo.
+
+### Phase 04 local voice lab
+
+The [Phase 04 runbook](docs/PHASE_04_LOCAL.md) covers the synthetic AudioSocket harness, measured speech limitations and local Asterisk setup. The live SIP acceptance is still open.
+
+The opt-in browser voice demo streams 16 kHz audio to local Whisper and plays replies with eSpeak or a provisioned local Piper voice. It keeps synthetic text history and does not save microphone recordings. See the [browser voice startup commands](howtorun.md#browser-microphone-conversation).
 
 ## 3. Repository map
 
@@ -79,7 +79,7 @@ docs/BUILD_LOG.md               verification and phase handoff
 
 ## 4. Implementing with Codex
 
-Open this folder in VS Code and open your Codex coding session. If using Git, initialize a local repository yourself and review the files before committing. Codex recognizes root `AGENTS.md`; `Agent.md` is the requested duplicate (keep both synchronized). Open `CODEX_PROMPTS.md`, copy the Phase 0 prompt, run it against this folder, review changes and tests, then continue only after acceptance. Phases 6–9 distinguish free local verification from optional paid implementation. No phase authorizes cloud costs or public deployment. See [OpenAI Codex workflow guide](https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex).
+Open this folder in your Codex coding session. Codex recognizes root `AGENTS.md`; `Agent.md` is the requested duplicate (keep both synchronized). Open `CODEX_PROMPTS.md` and use the Phase 01 Linux/NVIDIA follow-up first to assess the unresolved speech gate on this PC. Review its results, then explicitly choose the next phase; Phase 02 can be requested independently without implying speech acceptance. Review each phase before authorizing another. Phases 06–09 distinguish free local verification from optional paid implementation. No phase automatically authorizes cloud costs or public deployment.
 
 ## 5. Known issues / next steps
 

@@ -1,17 +1,30 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bangla hospital agent · local lab</title><style>
 body{font:16px system-ui,sans-serif;background:#f2f5f7;color:#172b35;max-width:1100px;margin:32px auto;padding:0 16px}header{border-bottom:2px solid #1c766e;margin-bottom:18px}h1{font-size:27px}h2{font-size:18px}main{display:grid;grid-template-columns:1fr 1fr;gap:18px}section{background:white;border:1px solid #d4e0e4;border-radius:10px;padding:20px}button,input,select{font:inherit;padding:9px;border:1px solid #aabdc4;border-radius:6px;margin:4px 0}button{background:#17675f;color:white;cursor:pointer}button:disabled{opacity:.55;cursor:wait}input[type=text]{width:95%}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f0f5f5;padding:12px;max-height:340px;overflow:auto}.note{color:#82510b}#chat{min-height:180px;max-height:400px;overflow:auto}p{line-height:1.5}@media(max-width:750px){main{grid-template-columns:1fr}}</style>
-<header><h1>Bangla hospital agent <small>· Local prototype</small></h1><p class="note">Synthetic data only. No actual appointments, calls or SMS. Tenant selector is not login.</p><label>Demo hospital <select id="tenant"><option>demo-a</option><option>demo-b</option></select></label></header><main><section><h2>Call simulator</h2><button id="start" type="button">Start new call</button><p id="call-status" role="status"></p><div id="chat" aria-live="polite"></div><form id="form"><input id="input" type="text" maxlength="500" placeholder="সিরিয়াল বুক করতে চাই" required><button id="send-text">Send turn</button></form><p>Upload synthetic audio up to 30 seconds and 2 MB when Whisper is enabled.</p><input type="file" id="audio-file" accept="audio/*,.aac,.aif,.aiff,.caf,.flac,.m4a,.mp3,.mp4,.ogg,.opus,.wav,.webm,.wma" aria-label="Audio recording"><button id="audio">Send audio</button><audio id="player" controls></audio><p id="error" role="alert"></p></section><section><h2>Front desk preview</h2><button id="refresh">Refresh</button><p id="count"></p><p id="preview-error" role="status"></p><div id="history"></div><h2>Transcript</h2><pre id="detail"></pre><h2>Bookings</h2><pre id="bookings"></pre><h2>Mock SMS log</h2><pre id="sms"></pre></section></main><script>
+<header><h1>Bangla hospital agent <small>· Local prototype</small></h1><p class="note">Synthetic data only. No actual appointments, calls or SMS.</p></header><main><section><h2>Call simulator</h2>
+<button id="voice-start" type="button" disabled>Start voice conversation</button>
+<button id="voice-stop" type="button" hidden>End voice conversation</button>
+<p id="voice-status" role="status">Checking microphone availability…</p>
+<form id="voice-text" hidden>
+  <label for="voice-text-input">Type this turn</label>
+  <input id="voice-text-input" type="text" maxlength="120" dir="auto" required>
+  <button>Send</button>
+</form>
+<div id="voice-confirmation" hidden>
+  <button id="voice-confirm" type="button">Confirm booking</button>
+  <button id="voice-cancel" type="button">Cancel booking</button>
+</div>
+<button id="start" type="button">Start new call</button><p id="call-status" role="status"></p><div id="chat" aria-live="polite"></div><form id="form"><input id="input" type="text" maxlength="500" placeholder="সিরিয়াল বুক করতে চাই" required><button id="send-text">Send turn</button></form><p>Upload synthetic audio up to 30 seconds and 2 MB when Whisper is enabled.</p><input type="file" id="audio-file" accept="audio/*,.aac,.aif,.aiff,.caf,.flac,.m4a,.mp3,.mp4,.ogg,.opus,.wav,.webm,.wma" aria-label="Audio recording"><button id="audio">Send audio</button><audio id="player" controls></audio><p id="error" role="alert"></p></section><section><h2>Front desk preview</h2><button id="refresh">Refresh</button><p id="count"></p><p id="preview-error" role="status"></p><div id="history"></div><h2>Transcript</h2><pre id="detail"></pre><h2>Bookings</h2><pre id="bookings"></pre><h2>Mock SMS log</h2><pre id="sms"></pre></section></main><script>
 const $ = id => document.getElementById(id);
 let callId = null;
 let busy = false;
 let previewRequest = 0;
 
-async function api(path, body, tenant = $('tenant').value) {
+async function api(path, body) {
   let response;
   try {
     response = await fetch('/api/' + path, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Demo-Tenant': tenant},
+      headers: {'Content-Type': 'application/json'},
       body: body === undefined ? undefined : JSON.stringify(body)
     });
   } catch {
@@ -33,13 +46,12 @@ function line(who, text) {
 
 async function loadPreview() {
   const request = ++previewRequest;
-  const tenant = $('tenant').value;
   $('preview-error').textContent = '';
   try {
     const [history, bookings, sms] = await Promise.all([
-      api('calls', undefined, tenant),
-      api('bookings', undefined, tenant),
-      api('sms', undefined, tenant)
+      api('calls'),
+      api('bookings'),
+      api('sms')
     ]);
     if (request !== previewRequest) return;
     $('count').textContent = 'Open escalations: ' + history.filter(
@@ -52,10 +64,10 @@ async function loadPreview() {
       view.textContent = call.outcome + ' · ' + call.id.slice(0, 8);
       view.onclick = async () => {
         try {
-          const detail = await api('calls/' + call.id, undefined, tenant);
-          if (tenant === $('tenant').value) $('detail').textContent = JSON.stringify(detail, null, 2);
+          const detail = await api('calls/' + call.id);
+          if (request === previewRequest) $('detail').textContent = JSON.stringify(detail, null, 2);
         } catch (error) {
-          if (tenant === $('tenant').value) $('preview-error').textContent = error.message;
+          if (request === previewRequest) $('preview-error').textContent = error.message;
         }
       };
       row.append(view);
@@ -65,10 +77,10 @@ async function loadPreview() {
         handle.onclick = async () => {
           handle.disabled = true;
           try {
-            await api('calls/' + call.id + '/handled', {}, tenant);
-            if (tenant === $('tenant').value) void loadPreview();
+            await api('calls/' + call.id + '/handled', {});
+            if (request === previewRequest) void loadPreview();
           } catch (error) {
-            if (tenant === $('tenant').value) $('preview-error').textContent = error.message;
+            if (request === previewRequest) $('preview-error').textContent = error.message;
           } finally {
             handle.disabled = false;
           }
@@ -87,7 +99,7 @@ async function loadPreview() {
 async function runTurn(status, action) {
   if (busy) return;
   busy = true;
-  for (const id of ['tenant', 'start', 'send-text', 'audio', 'audio-file']) $(id).disabled = true;
+  for (const id of ['start', 'send-text', 'audio', 'audio-file']) $(id).disabled = true;
   $('call-status').textContent = status;
   $('error').textContent = '';
   try {
@@ -98,7 +110,7 @@ async function runTurn(status, action) {
   } finally {
     busy = false;
     $('call-status').textContent = '';
-    for (const id of ['tenant', 'start', 'send-text', 'audio', 'audio-file']) $(id).disabled = false;
+    for (const id of ['start', 'send-text', 'audio', 'audio-file']) $(id).disabled = false;
   }
 }
 
@@ -155,14 +167,5 @@ $('audio').onclick = () => runTurn('Transcribing audio locally. This can take up
   if (result.tts_error) $('error').textContent = result.tts_error;
 });
 $('refresh').onclick = loadPreview;
-$('tenant').onchange = () => {
-  callId = null;
-  $('error').textContent = '';
-  $('chat').replaceChildren();
-  $('history').replaceChildren();
-  for (const id of ['detail', 'count', 'bookings', 'sms']) $(id).textContent = '';
-  setReplyAudio();
-  void loadPreview();
-};
 void loadPreview();
-</script></html>
+</script><script src="/voice/ui.js" defer></script></html>

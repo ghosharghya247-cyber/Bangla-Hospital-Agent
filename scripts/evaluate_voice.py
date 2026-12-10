@@ -180,7 +180,7 @@ def evaluate_stt(provider, rows, args, result, *, weights_file="model.bin"):
         evaluate_clip(provider, args, result)
         return
     available, missing = {}, []
-    for profile in PROFILES:
+    for profile in args.profile or PROFILES:
         available[profile] = []
         for row in rows:
             path = args.fixtures / profile / f"{row['id']}.wav"
@@ -212,6 +212,9 @@ def evaluate_stt(provider, rows, args, result, *, weights_file="model.bin"):
                 pairs.append((row, text))
         scores = transcript_scores(pairs)
         scores.update(latency=latency(samples), attempted=len(inputs) * args.repeat)
+        booking = [text for row, text in pairs if row["intent"] == "book"]
+        classifier = RuleIntent()
+        scores["booking_intent"] = [sum(classifier.classify(text) == "book" for text in booking), len(booking)]
         scores["mismatches"] = [
             {"id": row["id"], "transcript": text} for row, text in pairs
             if normalized_words(row["text"]) != normalized_words(text)
@@ -220,11 +223,16 @@ def evaluate_stt(provider, rows, args, result, *, weights_file="model.bin"):
     result["errors"] = errors
 
 
-def evaluate_clip(provider, args, result):
-    with args.clip.open("rb") as source:
+def read_clip(path):
+    with path.open("rb") as source:
         data = source.read(2_000_001)
     if not 0 < len(data) <= 2_000_000:
         raise ValueError("Choose a synthetic audio clip up to 2 MB")
+    return data
+
+
+def evaluate_clip(provider, args, result):
+    data = read_clip(args.clip)
     result["clip_sha256"] = hashlib.sha256(data).hexdigest()
     observations, errors, samples = [], [], []
     for _ in range(args.repeat):
@@ -269,29 +277,57 @@ def verify_upload(settings, args, result):
     stt, tts = WhisperSTT(settings), EspeakTTS(settings)
     stt.check()
     tts.check()
-    path = args.fixtures / "clean" / "booking.wav"
-    if not path.is_file():
+    path = args.clip or args.fixtures / "clean" / "booking.wav"
+    if not path.is_file() and args.clip is None:
         raise ProviderUnavailable("Generate the synthetic booking WAV first")
-    wav = path.read_bytes()
-    validate_pcm16(wav)
+    data = read_clip(path)
+    result["clip_sha256"] = hashlib.sha256(data).hexdigest()
     with tempfile.TemporaryDirectory() as folder:
         app = create_app(f"sqlite:///{Path(folder) / 'voice.db'}", providers=LocalProviders(stt=stt, tts=tts))
         with TestClient(app) as client:
             call = client.post("/api/calls").json()
-            response = client.post(f"/api/calls/{call['call_id']}/audio", json={
-                "audio_base64": base64.b64encode(wav).decode(),
+            call_path = f"/api/calls/{call['call_id']}"
+            started = time.perf_counter()
+            response = client.post(f"{call_path}/audio", json={
+                "audio_base64": base64.b64encode(data).decode(),
             })
-    result["http_status"] = response.status_code
-    if response.status_code != 200:
-        raise ProviderUnavailable("The audio route rejected the synthetic fixture")
-    body = response.json()
-    result.update(dialogue_stage=body["stage"], recognized=body["recognized"])
-    if not body.get("wav_base64"):
-        raise ProviderUnavailable("Audio route did not return a reply WAV")
-    validate_pcm16(base64.b64decode(body["wav_base64"], validate=True))
-    result["reply_wav_valid"] = True
-    if body["stage"] != "doctor":
-        result["errors"] = ["The recognized booking fixture did not reach doctor selection"]
+            result.update(http_status=response.status_code, upload_ms=(time.perf_counter() - started) * 1000)
+            if response.status_code != 200:
+                raise ProviderUnavailable("The audio route rejected the synthetic fixture")
+            body = response.json()
+            result.update(dialogue_stage=body["stage"], recognized=body["recognized"])
+            if not body.get("wav_base64"):
+                raise ProviderUnavailable("Audio route did not return a reply WAV")
+            validate_pcm16(base64.b64decode(body["wav_base64"], validate=True))
+            result["reply_wav_valid"] = True
+            if body["stage"] != "doctor":
+                result["errors"] = ["The recognized booking fixture did not reach doctor selection"]
+                return
+            verify_typed_booking(client, call_path, call["call_id"], result)
+
+
+def verify_typed_booking(client, call_path, call_id, result):
+    for message, stage, outcome in (
+        ("১", "slot", "OPEN"), ("১", "name", "OPEN"), ("নমুনা রোগী", "age", "OPEN"),
+        ("২৫", "phone", "OPEN"), ("০১০০০০০০০০০", "confirm", "OPEN"),
+        ("হ্যাঁ কিন্তু বুক করবেন না", "confirm", "OPEN"), ("হ্যাঁ", "done", "BOOKED"),
+    ):
+        if outcome == "BOOKED":
+            if any(client.get(f"/api/{path}").json() != [] for path in ("bookings", "sms")):
+                raise ProviderUnavailable("Booking or SMS appeared before typed confirmation")
+            result["pre_confirmation_empty"] = True
+        response = client.post(f"{call_path}/turn", json={"text": message})
+        body = response.json()
+        if response.status_code != 200 or (body.get("stage"), body.get("outcome")) != (stage, outcome):
+            raise ProviderUnavailable(f"Typed booking continuation did not reach {stage}/{outcome}")
+    bookings = client.get("/api/bookings").json()
+    sms = client.get("/api/sms").json()
+    if (
+        len(bookings) != 1 or bookings[0]["call_id"] != call_id or bookings[0]["serial"] != 1
+        or len(sms) != 1 or sms[0]["booking_id"] != bookings[0]["id"] or sms[0]["status"] != "SIMULATED"
+    ):
+        raise ProviderUnavailable("Typed confirmation did not produce one booking and its simulated SMS")
+    result.update(booking_outcome="BOOKED", serial=bookings[0]["serial"], sms_status=sms[0]["status"])
 
 
 def package_version(package):
@@ -305,9 +341,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=["all", "rules", "stt", "ollama", "tts", "upload"], default="all")
     parser.add_argument("--fixtures", type=Path, default=OUTPUT)
-    parser.add_argument("--clip", type=Path, help="Evaluate one local synthetic audio file with --stage stt")
+    parser.add_argument("--clip", type=Path, help="Use one local synthetic audio file with --stage stt or upload")
     parser.add_argument("--reference", help="Expected transcript for --clip")
     parser.add_argument("--case", action="append", help="Limit STT to this manifest case; repeat to select more")
+    parser.add_argument("--profile", choices=tuple(PROFILES), action="append", help="Limit STT to one fixture profile")
     parser.add_argument("--indicconformer-dir", type=Path, help="Use a local IndicConformer int8 ONNX snapshot for STT")
     parser.add_argument("--tts-out", type=Path, default=Path(".local/voice-listening"))
     parser.add_argument("--repeat", type=int, default=3)
@@ -315,14 +352,14 @@ def main():
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
-    if args.clip is not None and args.stage != "stt":
-        parser.error("--clip requires --stage stt")
-    if args.reference is not None and args.clip is None:
-        parser.error("--reference requires --clip")
-    if (args.case or args.indicconformer_dir) and args.stage != "stt":
-        parser.error("--case and --indicconformer-dir require --stage stt")
-    if args.case and args.clip:
-        parser.error("--case and --clip are mutually exclusive")
+    if args.clip is not None and args.stage not in {"stt", "upload"}:
+        parser.error("--clip requires --stage stt or upload")
+    if args.reference is not None and (args.clip is None or args.stage != "stt"):
+        parser.error("--reference requires --stage stt and --clip")
+    if (args.case or args.profile or args.indicconformer_dir) and args.stage != "stt":
+        parser.error("--case, --profile and --indicconformer-dir require --stage stt")
+    if (args.case or args.profile) and args.clip:
+        parser.error("--case and --profile apply to the fixture corpus only")
     settings = LocalSettings.from_env()
     rows = cases()
     if args.case:
@@ -358,6 +395,7 @@ def main():
                                  weights_file="model.int8.onnx")
                 elif stage == "stt":
                     result.update(device=settings.whisper_device, compute_type=settings.whisper_compute_type,
+                                  without_timestamps=settings.whisper_without_timestamps,
                                   model_dir=str(settings.whisper_model_dir),
                                   faster_whisper=package_version("faster-whisper"),
                                   ctranslate2=package_version("ctranslate2"))

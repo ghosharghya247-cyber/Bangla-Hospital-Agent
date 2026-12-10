@@ -4,6 +4,8 @@ Reviewed all 18 pages of [SRS.pdf](SRS.pdf), including the system-context and ca
 
 **Coverage** — Partial means a starter component covers part of the requirement. Open means no qualifying starter behavior was found. The SRS has 37 Must, 9 Should and 2 Could functional requirements. Of the 37 Must items, 25 are partial and 12 are open. All 37 still require release evidence. SRS §5 gives 13 proposed NFR targets for pilot confirmation and supplies no individual MoSCoW labels.
 
+**Free local scope (§§1–2)** — The SRS describes the eventual hosted service and its caller, front-desk and admin roles. For the current prototype, synthetic records and loopback HTTP stand in for caller and staff workflows. The roadmap's local stack guides later lab work. Cloud trials, early carrier procurement, live SMS and any patient-data collection remain deferred. Clinical advice, payments, outbound campaigns and EMR are outside v1.
+
 ## §3.1 Voice and §3.2 booking
 
 | ID | Priority | Starter coverage and gap | Proposed acceptance evidence |
@@ -103,7 +105,7 @@ Reviewed all 18 pages of [SRS.pdf](SRS.pdf), including the system-context and ca
 
 | Order | Work and gate | Primary requirements |
 |---|---|---|
-| 0 | Close the Phase 00 evidence gap with a fresh SQLite HTTP run and healthy Compose/PostgreSQL integration run. Review decision register. | FR-2.5/2.6, NFR-7/12 foundation |
+| 0 | Close the Phase 00 database evidence gap with a healthy local PostgreSQL integration run and verify Compose startup. The fresh SQLite HTTP replay passed. Review the decision register. | FR-2.5/2.6, NFR-7/12 foundation |
 | 1 | After separate approval, run synthetic Bangla speech and LAN media feasibility with reviewed emergency/consent test scripts and measured quality/timing. Record versions and licenses. | FR-1.1–1.4/1.7, NFR-1/3/4/9 |
 | 2 | Build trusted tenant identity, migrations, setup data, roles and isolation before exposure. Establish local configuration and audit boundaries. | FR-6.1–6.5, FR-7.2/7.3, NFR-6–8/12 |
 | 3 | Harden booking, identity and queue rules. Exercise hold reuse, same-call/last-slot retry races, availability changes and fake SMS outbox/retry on PostgreSQL. | FR-2.1/2.3–2.6/2.9, FR-5.1/5.2, FR-7.1 |
@@ -122,4 +124,34 @@ Reviewed all 18 pages of [SRS.pdf](SRS.pdf), including the system-context and ca
 | NFR-9 | Bangla digits, common spoken numeric forms, Gregorian dates and DD/MM/YYYY offer/read-back display exercised. Full speech pronunciation, bilingual UI and currency formatting remain open. |
 | NFR-11, NFR-12 | Benchmark provides per-stage durations and failures, package/tag metadata, and optional sampled GPU use. Local adapters and failure behavior are covered by offline tests. Runtime metrics/alerts, prompt/config history and QA workflows remain open. |
 
+On Linux, the Phase 01 evaluator can follow an uploaded synthetic booking request through typed confirmation, including an intervening mixed reply. Tests with provider doubles verified that a valid WAV alone does not pass the booking check and that only the explicit typed affirmative creates a booking and simulated SMS. The two real decoder checks passed separately. Missing local models and speech tooling blocked enabled provider measurements. See the [Linux/NVIDIA results](voice-benchmark.md#linuxnvidia-follow-up).
+
 Full evidence and local commands are in the [Phase 01 benchmark](voice-benchmark.md).
+
+## Phase 00 Linux verification
+
+The Linux SQLite replay passed over real loopback HTTP. It exercised FR-2.6's typed confirmation, the FR-2.9 simulated message record, timestamped transcript data for FR-4.5 and two tenant-scoped read checks relevant to NFR-7. These checks leave spoken confirmation, delivery, recording and trusted identity open. The parallel booking test passed on SQLite. The PostgreSQL attempt stopped before creating an isolated test schema, so FR-2.5 concurrency on the target database remains unverified. See the [Linux evidence and remaining checklist](BUILD_LOG.md#phase-00-follow-up--linux-verification).
+
+
+## Phase 02 evidence update
+
+| Reference | Phase 02 coverage and remaining evidence |
+|---|---|
+| FR-6.1–6.5 | Secured admin CRUD covers doctors, departments, weekly schedules, dated sessions, leave, packages, hospital fields and FAQs. Tests verified next-call doctor/fee and FAQ changes. Weekly-to-dated session generation and complete voice/staff workflows remain open. |
+| FR-7.2–7.3, NFR-6 | The API verifies RS256, issuer, audience, authorized client, expiry, signed tenant/roles and active membership. Tests rejected forged credentials and front-desk access to Setup/Team. The local Keycloak realm config includes browser password login, OTP capability and idle settings. Live browser login, OTP, invitation flow, TLS and at-rest controls remain open. |
+| NFR-7, §6 | Phase 02 migrations, tenant-aware relations, two synthetic tenants, RH codes, forced PostgreSQL RLS, pool reset, scoped trusted lines and private media checks ran on a disposable PostgreSQL 16.2 server. Multi-tenant API tests used local fixture signing keys. Recording capture, worker-specific access, retention and production isolation remain open. |
+| NFR-9, NFR-12–13 | The secured registry adds UTC lifecycle timestamps and Dhaka display for call timestamps. Migrations and automated booking tests ran on disposable PostgreSQL. Prompt/config version history and backup/restore evidence remain open. |
+
+See the [Phase 02 verification and remaining checks](PHASE_02_LOCAL.md).
+
+
+## Phase 04 evidence update
+
+| Reference | Phase 04 coverage and remaining evidence |
+|---|---|
+| FR-1.1–1.4, §4.2/4.4 | Bounded 8 kHz AudioSocket loop with endpointing, paced output, interruption and private dual-channel recording. The loopback peer passed, but the local PBX, two live SIP phones, native Bangla speech quality and live partial STT remain open. |
+| FR-1.5–1.10, FR-3.1–3.6 | Reuses tenant configuration and deterministic booking/safety branches. Synthetic tests cover two silent turns, provider failure, overlap, interruption, fixed summaries, timestamps and durable escalations. Live staff handoff and policy validation remain open. The demo makes no callback promise. |
+| FR-2.1–2.9 | Synthetic call booking and one simulated SMS passed using PostgreSQL RLS and an explicit keypad key after the read-back. A premature key, partial recognition and final spoken yes could not book. Disconnect marked the hold cancelled. Capacity reclamation, broader booking/identity work and the enabled spoken booking remain open. |
+| NFR-1–4, NFR-8/11 | One real-provider loopback response missed the booking and took about 22 seconds to its first emitted audio frame. Synthetic timing, worker cleanup and private metadata checks are recorded. Native listening, SIP latency and load, platform uptime, retention, and hospital acceptance remain open. |
+
+See the [Phase 04 runbook and checklist](PHASE_04_LOCAL.md).

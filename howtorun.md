@@ -1,27 +1,35 @@
-# Run the Bangla hospital agent on a Mac
+# Run the Bangla hospital prototype on Linux
 
-Use your Mac's Terminal and the existing Python 3.12 environment. All demo data should be fabricated. The browser connects to the local machine only.
+Use Ubuntu/Linux, Python 3.12 and fabricated data only. The default text demo runs locally without a GPU, models, Docker or paid services. It is not a hospital service. For the current PC, the reported hardware is 16 GB RAM and an RTX 4070 SUPER with 12 GB VRAM; actual GPU access must be checked on the host.
 
-```bash
-cd "$HOME/Downloads/bangla_hospital_agent"
-conda activate hospital-agent
-```
+To try the microphone on this PC, start with [Browser microphone conversation](#browser-microphone-conversation). The tested setup uses the existing Conda environment and local models on CPU.
 
-If this is a fresh checkout without the environment, create it and install the development dependencies first.
+## 1. Prepare the environment
 
 ```bash
-conda create -n hospital-agent python=3.12
-conda activate hospital-agent
+cd /home/arghya/Bangla-Hospital-Agent
+python3.12 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
+python -m pip check
 ```
 
-## Start the text demo
+Alternatively, activate an existing Python 3.12 Conda environment and install the same development requirements. Dependency installation needs package access; the agent must obtain permission before system software or large model downloads. Do not use `sudo` for Python dependencies.
+
+## 2. Check the text prototype
+
+```bash
+python -m pytest -q
+python -m scripts.verify_phase00
+```
+
+The smoke script runs in-process with a fresh synthetic SQLite database. If either command stalls or fails, record the output and investigate; do not assume it passed. In a terminal that remains open, start the demo:
 
 ```bash
 DATABASE_URL=sqlite:///./.local/demo.db STT_BACKEND=mock TTS_BACKEND=mock INTENT_BACKEND=rules python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Keep Terminal open and visit [the local demo](http://127.0.0.1:8000). Select `demo-a` and send these as separate text turns. The first turn starts a call automatically.
+Open http://127.0.0.1:8000 and send these as separate turns:
 
 ```text
 সিরিয়াল বুক করতে চাই
@@ -33,89 +41,92 @@ Keep Terminal open and visit [the local demo](http://127.0.0.1:8000). Select `de
 হ্যাঁ
 ```
 
-The booking and simulated SMS appear after the typed confirmation. Press **Ctrl+C** to stop the server before choosing a different startup command.
-
-If the demo has no available dates because the seed slots are old, start with a separate SQLite file. The existing file and its history stay available.
+A synthetic booking and simulated SMS should appear only after typed confirmation. No SMS or call is sent. The SQLite simulator uses Demo Hospital A. Stop with Ctrl+C. If the seeded dates are stale, use a fresh SQLite file without deleting the existing database:
 
 ```bash
 demo_dir=$(mktemp -d)
 DATABASE_URL="sqlite:///$demo_dir/demo.db" STT_BACKEND=mock TTS_BACKEND=mock INTENT_BACKEND=rules python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Turn on browser audio uploads
+## 3. Check NVIDIA access
 
-Run **one** of these commands from the activated environment. They use the Whisper snapshots already installed in this workspace, enable eSpeak replies, and keep the rule classifier.
-
-**Whisper Small**
+In a normal host terminal, run:
 
 ```bash
-DATABASE_URL=sqlite:///./.local/demo.db WHISPER_MODEL_DIR=.local/models/faster-whisper-small WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 STT_BACKEND=whisper TTS_BACKEND=espeak INTENT_BACKEND=rules python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+lspci | grep -i nvidia
+nvidia-smi
 ```
 
-**Whisper Large v3 Turbo**
+PCI detection only shows that the device is visible. `nvidia-smi` must work and the installed CTranslate2/faster-whisper build must be compatible with the NVIDIA driver and its required CUDA libraries before CUDA transcription can run. If it fails, diagnose the host driver and library setup separately; an error inside a sandbox alone does not prove a host failure. Do not install drivers or system software as part of a phase without explicit authorization. A successful `nvidia-smi` alone does not prove inference works.
+
+## 4. Optional local speech
+
+### Browser microphone conversation
+
+The current PC has Bengali-tuned Whisper Medium for microphone input and Piper for spoken replies. Stop the old website with **Ctrl+C** in its terminal, then run:
 
 ```bash
-DATABASE_URL=sqlite:///./.local/demo.db WHISPER_MODEL_DIR=.local/models/faster-whisper-large-v3-turbo WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 WHISPER_TIMEOUT_S=120 STT_BACKEND=whisper TTS_BACKEND=espeak INTENT_BACKEND=rules python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+cd /home/arghya/Bangla-Hospital-Agent
+conda activate hospital-agent
+PYTHONPATH=.local/piper-runtime \
+BROWSER_PIPER_MODEL=.local/models/piper-bn/bn_BD-google-medium.onnx \
+WHISPER_MODEL_DIR=.local/models/bengali-whisper-medium-ct2 \
+WHISPER_WITHOUT_TIMESTAMPS=1 BROWSER_VOICE=1 \
+WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 \
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+  --no-proxy-headers --ws-max-size 2048 --ws-max-queue 16
 ```
 
-Refresh the local demo, choose a test recording, and click **Send audio**. M4A (including Voice Memos exports), MP3, WAV, FLAC, Ogg/Opus, and other common formats are supported. The browser allows up to 30 seconds and 2 MB per upload. Use typed confirmation for bookings. The current voice benchmarks still show recognition errors.
+1. Open or refresh [127.0.0.1:8000](http://127.0.0.1:8000). Select **Start voice conversation** and allow microphone access.
+2. Wait for **Listening…**, then say “সিরিয়াল বুক করতে চাই” and pause. **Speech detected…** means the app picked up audio. **Transcribing locally…** may last several seconds on CPU.
+3. Use **Type this turn** while the bot is listening if it mishears a name or number. For the demo, you can type `১`, `১`, `নমুনা রোগী`, `২৫`, and `০১০০০০০০০০০` at the corresponding prompts.
+4. Check every detail in the read-back. Use **Confirm booking** after playback if the details are right, or **Cancel booking** if they are wrong. The booking and SMS are both simulated.
 
-## Test a recording with IndicConformer
+If **Listening…** stays on screen while you speak, check browser microphone permission and the selected input device. Use headphones to reduce echo. If the app detects speech and the transcript is wrong, try a short Bangla phrase or type the next turn. If the microphone button says voice is disabled, check that the old server stopped and the new one started with `BROWSER_VOICE=1`.
 
-IndicConformer runs in the benchmark CLI. Keep the website closed or run the command in a separate Terminal window. Replace the file path and reference phrase with your test clip and the exact words spoken. Keep patient information out of the recording.
+Chrome completed one synthetic booking with a spoken opening request, typed details and button confirmation. Mixed Bangla-English requests, names and phone digits remain unreliable in the benchmark. This setup runs on loopback using local models. The demo saves the transcript in SQLite and keeps microphone audio in memory during the call. [Benchmark results](docs/voice-benchmark.md#browser-recognition-comparison-on-linux)
+
+On a fresh checkout, install the optional voice dependencies and provision the two models before using the command. Keep the Piper `.onnx.json` sidecar next to its `.onnx` file. If Piper is installed in the activated Python environment, omit `PYTHONPATH`. Omitting `BROWSER_PIPER_MODEL` selects the eSpeak NG fallback when installed. [Piper runtime](https://pypi.org/project/piper-tts/1.8.0/) · [Bengali Piper voice](https://huggingface.co/rhasspy/piper-voices/tree/e9ab671/bn/bn_BD/google/medium) · [Bengali-tuned Whisper model](https://huggingface.co/SayedShaun/bengali-whisper-medium-ct2)
+
+### Audio uploads and benchmarks
+
+The upload profile below uses `requirements-voice.txt`, a local Whisper snapshot and eSpeak NG. Optional IndicConformer benchmarking also needs `onnx-asr` and its own local model. Use synthetic recordings. Provision dependencies and model snapshots only when authorized. [Voice benchmark setup and model provenance](docs/voice-benchmark.md)
+
+In the activated Python environment, when installing the optional Python dependencies is authorized, use:
 
 ```bash
-python -m scripts.evaluate_voice --stage stt --indicconformer-dir .local/models/bengali-indicconformer --clip "/path/to/your-recording.m4a" --reference "সিরিয়াল বুক করতে চাই" --repeat 1
+python -m pip install -r requirements-voice.txt
+# Only for the optional IndicConformer benchmark:
+python -m pip install onnx-asr
 ```
 
-Check `transcripts` for the recognized text, `exact_text` for the normalized match count, and `latency` for the measured time. Compare the same clip with Turbo:
-
-```bash
-WHISPER_MODEL_DIR=.local/models/faster-whisper-large-v3-turbo WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 WHISPER_TIMEOUT_S=120 python -m scripts.evaluate_voice --stage stt --clip "/path/to/your-recording.m4a" --reference "সিরিয়াল বুক করতে চাই" --repeat 1
-```
-
-## Run the checks and benchmarks
-
-```bash
-python -m pytest -q
-python -m scripts.verify_phase00
-```
-
-To reproduce the eight-clip model comparison, generate the speech fixtures with eSpeak NG, then run both engines on the same four prompts in clean and noisy audio.
+Once they are already available, generate the eSpeak synthetic fixtures and compare the same four cases on CPU and GPU:
 
 ```bash
 python -m scripts.voice_fixtures
-WHISPER_MODEL_DIR=.local/models/faster-whisper-large-v3-turbo WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 WHISPER_TIMEOUT_S=120 python -m scripts.evaluate_voice --stage stt --case booking --case doctor-name --case date --case phone --repeat 1 --out .local/phase01-turbo-comparison.json
-python -m scripts.evaluate_voice --stage stt --indicconformer-dir .local/models/bengali-indicconformer --case booking --case doctor-name --case date --case phone --repeat 1 --out .local/phase01-indicconformer-comparison.json
+WHISPER_MODEL_DIR=.local/models/faster-whisper-small WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 python -m scripts.evaluate_voice --stage stt --case booking --case doctor-name --case date --case phone --repeat 1 --out .local/phase01-linux-cpu.json
+WHISPER_MODEL_DIR=.local/models/faster-whisper-small WHISPER_DEVICE=cuda WHISPER_COMPUTE_TYPE=float16 python -m scripts.evaluate_voice --stage stt --case booking --case doctor-name --case date --case phone --repeat 1 --out .local/phase01-linux-cuda.json
 ```
 
-To check eSpeak output and listen to the generated booking prompt:
+GPU tests may require additional compatible CUDA libraries; diagnose preflight errors rather than assuming CUDA was used. The evaluator samples device-wide VRAM and includes subprocess/model startup in its latency; the samples may include other processes. Compare error rates and exact critical fields, not just speed. One eSpeak voice is insufficient to establish caller accuracy. IndicConformer remains benchmark-only:
 
 ```bash
-python -m scripts.evaluate_voice --stage tts --repeat 1 --out .local/phase01-espeak.json
-afplay .local/voice-listening/booking.wav
+python -m scripts.evaluate_voice --stage stt --indicconformer-dir .local/models/bengali-indicconformer --case booking --case doctor-name --case date --case phone --repeat 1 --out .local/phase01-linux-indicconformer.json
 ```
 
-## Optional local Ollama benchmark
-
-Start the already installed Ollama daemon in a second Terminal window and leave it open.
+For the browser audio-upload demo, with local Whisper, Python voice dependencies and eSpeak already installed:
 
 ```bash
-OLLAMA_NO_CLOUD=1 OLLAMA_HOST=127.0.0.1:11434 ollama serve
+DATABASE_URL=sqlite:///./.local/demo.db STT_BACKEND=whisper TTS_BACKEND=espeak INTENT_BACKEND=rules WHISPER_MODEL_DIR=.local/models/faster-whisper-small WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-From the project folder in the first window, benchmark the already installed Qwen3 4B model.
+For CUDA, substitute `WHISPER_DEVICE=cuda WHISPER_COMPUTE_TYPE=float16` only after verifying it. Upload fabricated audio through the local page; audio is limited to 30 seconds and 2 MB in the browser. Final affirmative booking confirmation must be typed. This is file upload, not live microphone or SIP calling. Earlier Mac tests missed the booking phrase; speech feasibility remains conditional.
 
-```bash
-OLLAMA_MODEL=qwen3:4b python -m scripts.evaluate_voice --stage ollama --repeat 1 --out .local/phase01-qwen4b.json
-ollama ps
-```
+The optional Ollama classifier requires an already provisioned local Qwen3 model and cloud-disabled, loopback-only daemon. Keep `INTENT_BACKEND=rules` as the default until measured evidence supports a change. See [voice-benchmark.md](docs/voice-benchmark.md) for commands and prior results.
 
-Qwen3 4B classifies text intent. Whisper handles audio transcription in the browser demo.
+## 5. Optional PostgreSQL test
 
-## Optional local PostgreSQL test
-
-With Docker Compose and the PostgreSQL image already available locally, start just the database. Use the disposable credentials from Compose.
+With Docker and the PostgreSQL image already available, use the disposable Compose database:
 
 ```bash
 docker compose -p hospital-phase00 config -q
@@ -124,4 +135,12 @@ TEST_POSTGRES_URL='postgresql+psycopg://demo:local_demo_only@127.0.0.1:5433/hosp
 docker compose -p hospital-phase00 down
 ```
 
-If an optional dependency or model is missing, see the installation commands and measured results in the [voice benchmark guide](docs/voice-benchmark.md). PostgreSQL setup and remaining acceptance checks are in the [build log](docs/BUILD_LOG.md).
+The test database role needs permission to create and drop test schemas. Compose `down` retains the named volume. SQLite results do not establish PostgreSQL concurrency correctness. An image download or system installation requires separate authorization for the agent.
+
+## 6. Secured PostgreSQL and Keycloak
+
+Use the [Phase 02 local guide](docs/PHASE_02_LOCAL.md) to apply migrations, seed the two tenants and test browser login. The secured API uses a different entry point from the SQLite simulator.
+
+## 7. Continue with Codex
+
+Use the copyable **Phase 01 Linux/NVIDIA follow-up** in [CODEX_PROMPTS.md](CODEX_PROMPTS.md), review its evidence and then explicitly choose the next phase. Phase 01 remains conditional until the outstanding recognition and listening gates are assessed; selecting Phase 02 does not automatically close them. Review each phase and approve the next separately. Paid services, public SIP, real SMS, real patient data and hospital deployment remain out of scope until explicitly authorized after local success.

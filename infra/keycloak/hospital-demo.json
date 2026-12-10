@@ -1,0 +1,165 @@
+{
+  "realm": "hospital-demo",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 60,
+  "ssoSessionIdleTimeout": 900,
+  "ssoSessionMaxLifespan": 28800,
+  "roles": {
+    "realm": [
+      {
+        "name": "hospital-admin"
+      },
+      {
+        "name": "front-desk"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "hospital-staff",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:8765/callback"
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "roles"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "Hospital API audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "hospital-api",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "Hospital membership",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "hospital_id",
+            "claim.name": "hospital_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "username": "demo-a-1@example.test",
+      "email": "demo-a-1@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Synthetic",
+      "lastName": "hospital-admin",
+      "realmRoles": [
+        "hospital-admin"
+      ],
+      "attributes": {
+        "hospital_id": [
+          "demo-a"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "OnlyLocal-demo-a-1-Lab",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "username": "demo-a-2@example.test",
+      "email": "demo-a-2@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Synthetic",
+      "lastName": "front-desk",
+      "realmRoles": [
+        "front-desk"
+      ],
+      "attributes": {
+        "hospital_id": [
+          "demo-a"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "OnlyLocal-demo-a-2-Lab",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000021",
+      "username": "demo-b-1@example.test",
+      "email": "demo-b-1@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Synthetic",
+      "lastName": "hospital-admin",
+      "realmRoles": [
+        "hospital-admin"
+      ],
+      "attributes": {
+        "hospital_id": [
+          "demo-b"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "OnlyLocal-demo-b-1-Lab",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000022",
+      "username": "demo-b-2@example.test",
+      "email": "demo-b-2@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Synthetic",
+      "lastName": "front-desk",
+      "realmRoles": [
+        "front-desk"
+      ],
+      "attributes": {
+        "hospital_id": [
+          "demo-b"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "OnlyLocal-demo-b-2-Lab",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

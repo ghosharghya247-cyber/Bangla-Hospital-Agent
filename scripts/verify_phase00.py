@@ -15,7 +15,7 @@ def request_json(response, status=200):
     return response.json()
 
 
-def verify(client):
+def verify(client, *, isolated_test_tenants=False):
     assert request_json(client.get("/health")) == {"status": "ok", "profile": "local-demo"}
     assert client.get("/").status_code == 200
     assert client.get("/docs").status_code == 200
@@ -28,7 +28,7 @@ def verify(client):
     assert turn["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith("/Turn")
     limits = schema["components"]["schemas"]["Turn"]["properties"]["text"]
     assert limits["minLength"] == 1 and limits["maxLength"] == 500
-    assert any(p["name"] == "x-demo-tenant" and p["in"] == "header" for p in turn["parameters"])
+    assert any(p["name"] == "x-demo-tenant" and p["in"] == "header" for p in turn.get("parameters", [])) == isolated_test_tenants
     print(f"OpenAPI {schema['openapi']}; security schemes: {list(schema['components'].get('securitySchemes', {}))}")
 
     assert request_json(client.get("/api/bookings")) == []
@@ -66,11 +66,15 @@ def verify(client):
     assert len(transcript) == 15
     assert [row["speaker"] for row in transcript] == ["agent"] + ["caller", "agent"] * 7
     assert all(isinstance(row["at"], int) for row in transcript)
-    other_tenant = {"X-Demo-Tenant": "demo-b"}
-    request_json(client.get(call_path, headers=other_tenant), status=404)
-    assert request_json(client.get("/api/bookings", headers=other_tenant)) == []
     print("After confirmation: serial 1, 1 SIMULATED SMS row, 15 transcript entries")
-    print("demo-b: booked call lookup HTTP 404; 0 bookings")
+    other_tenant = {"X-Demo-Tenant": "demo-b"}
+    if isolated_test_tenants:
+        request_json(client.get(call_path, headers=other_tenant), status=404)
+        assert request_json(client.get("/api/bookings", headers=other_tenant)) == []
+        print("Isolated test fixture demo-b: booked call lookup HTTP 404; 0 bookings")
+    else:
+        assert request_json(client.get(call_path, headers=other_tenant)) == request_json(client.get(call_path))
+        print("The stand-alone simulator ignores the tenant header")
 
 
 def main():
@@ -83,8 +87,8 @@ def main():
         return
     with TemporaryDirectory() as directory:
         url = f"sqlite:///{Path(directory) / 'phase00.db'}"
-        with TestClient(create_app(url)) as client:
-            verify(client)
+        with TestClient(create_app(url, isolated_test_tenants=True)) as client:
+            verify(client, isolated_test_tenants=True)
 
 
 if __name__ == "__main__":

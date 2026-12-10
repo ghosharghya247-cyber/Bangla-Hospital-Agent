@@ -53,16 +53,43 @@ def render(samples, source_rate, profile, *, seed):
     return rate, filtered
 
 
-def generate(output, *, controls_only=False):
-    voice = EspeakTTS(LocalSettings.from_env())
+def piper_synthesizer(model, speaker):
+    try:
+        import onnxruntime
+        from piper import PiperVoice, SynthesisConfig
+    except ImportError as exc:
+        raise ProviderUnavailable("Install the optional Piper runtime to generate Piper fixtures") from exc
+    onnxruntime.disable_telemetry_events()
+    if not model.is_file() or not model.with_suffix(".onnx.json").is_file():
+        raise ProviderUnavailable("Piper requires a local model file and its .onnx.json sidecar")
+    voice = PiperVoice.load(model)
+    if not 0 <= speaker < voice.config.num_speakers:
+        raise ValueError("Piper speaker ID is outside the model's range")
+    settings = SynthesisConfig(speaker_id=speaker, noise_scale=0, noise_w_scale=0)
+
+    def synthesize(text):
+        data = io.BytesIO()
+        with wave.open(data, "wb") as audio:
+            voice.synthesize_wav(text, audio, syn_config=settings)
+        return data.getvalue()
+
+    return synthesize
+
+
+def generate(output, *, controls_only=False, piper_model=None, piper_speaker=0):
+    if piper_model is not None:
+        synthesize = piper_synthesizer(piper_model, piper_speaker)
+    else:
+        voice = EspeakTTS(LocalSettings.from_env())
+        if not controls_only:
+            voice.check()
+        synthesize = voice.synthesize
     rows = cases()
-    if not controls_only:
-        voice.check()
     for seed, case in enumerate(rows):
         text = case["text"]
         if text and controls_only:
             continue
-        source_rate, samples = read_samples(voice.synthesize(text)) if text else (16000, [0] * 16000)
+        source_rate, samples = read_samples(synthesize(text)) if text else (16000, [0] * 16000)
         if text and not any(samples):
             raise ValueError(f"Empty synthesized fixture {case['id']}")
         for profile in PROFILES:
@@ -74,9 +101,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=OUTPUT)
     parser.add_argument("--controls-only", action="store_true")
+    parser.add_argument("--piper-model", type=Path, help="Generate synthetic speech with this local Piper ONNX voice")
+    parser.add_argument("--piper-speaker", type=int, default=0, help="Speaker index for the Piper voice")
     args = parser.parse_args()
     try:
-        generate(args.out, controls_only=args.controls_only)
+        generate(args.out, controls_only=args.controls_only, piper_model=args.piper_model,
+                 piper_speaker=args.piper_speaker)
     except (ProviderUnavailable, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     print(f"WAV fixtures generated under {args.out}")
