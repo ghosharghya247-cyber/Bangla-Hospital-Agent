@@ -10,10 +10,12 @@ class BookingError(Exception): pass
 
 def available(c, tenant, doctor, *, storage=legacy):
     sessions = storage.sessions
-    today = datetime.now(ZoneInfo('Asia/Dhaka')).date().isoformat()
+    today = datetime.now(ZoneInfo('Asia/Dhaka')).date()
+    if storage is legacy:
+        legacy.refresh_demo_sessions(c, tenant, today)
     eligible = select(sessions).where(
         sessions.c.hospital_id == tenant, sessions.c.doctor_id == doctor,
-        sessions.c.date > today, sessions.c.next_serial <= sessions.c.capacity,
+        sessions.c.date > today.isoformat(), sessions.c.next_serial <= sessions.c.capacity,
     )
     if storage is not legacy:
         eligible = eligible.where(~select(storage.leaves.c.id).where(
@@ -55,7 +57,10 @@ def confirm(c, tenant, call, hid, *, explicitly_confirmed, storage=legacy):
     if storage is not legacy:
         hospital = storage.hospitals
         code = c.scalar(select(hospital.c.next_patient_code).where(hospital.c.id == tenant).with_for_update())
-    p=c.execute(select(patients.c.id).where(patients.c.hospital_id==tenant,patients.c.phone==h['phone'],patients.c.name==h['name'],patients.c.age==h['age'])).first()
+    # A browser call has no caller ID. Never merge patients on a missing phone.
+    p = None
+    if h['phone']:
+        p=c.execute(select(patients.c.id).where(patients.c.hospital_id==tenant,patients.c.phone==h['phone'],patients.c.name==h['name'],patients.c.age==h['age'])).first()
     pid=p[0] if p else str(uuid4())
     if not p:
         values = dict(hospital_id=tenant, id=pid, name=h["name"], age=h["age"], phone=h["phone"])

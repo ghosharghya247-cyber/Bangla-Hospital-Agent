@@ -59,7 +59,7 @@ def create_app(url=None, *, providers: LocalProviders | None = None, isolated_te
 
     if db.engine.dialect.name == "sqlite":
         install_browser_voice(app, db, settings, enabled=os.getenv("BROWSER_VOICE") == "1",
-                              providers=browser_voice_providers)
+                              providers=browser_voice_providers, dialogue_providers=providers)
 
     return app
 

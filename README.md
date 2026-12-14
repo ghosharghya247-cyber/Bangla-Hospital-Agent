@@ -16,7 +16,7 @@ python -m pytest -q
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-If using venv instead: `python3.12 -m venv .venv && source .venv/bin/activate`, then install and run the same commands. Open http://127.0.0.1:8000 (UI), http://127.0.0.1:8000/docs (API). The default SQLite database is `.local/demo.db`. Seed dates are calculated at first initialization; if stale, stop the server and move the synthetic DB aside or use a fresh DB path. Never run destructive commands on a real DB.
+If using venv instead: `python3.12 -m venv .venv && source .venv/bin/activate`, then install and run the same commands. Open http://127.0.0.1:8000 (UI), http://127.0.0.1:8000/docs (API). The default SQLite database is `.local/demo.db`. The simulator adds missing sessions for the two demo doctors for the next two Dhaka dates at startup and during availability checks. Bookings retain their original dates and serials.
 
 ### First demonstration
 Start a new call, then send these as separate turns:

@@ -15,10 +15,13 @@
   let enabled = false;
 
   function clearPlayback(call) {
-    clearTimeout(call.markerTimer);
-    for (const source of call.sources) source.stop();
-    call.sources.clear();
-    call.nextStart = 0;
+    call.marker = null;
+    if (call.source) {
+      call.source.onended = null;
+      call.source.stop();
+      call.source.disconnect();
+      call.source = null;
+    }
   }
 
   function finish(call, message) {
@@ -41,14 +44,17 @@
     void loadPreview();
   }
 
-  function playFrame(call, data) {
+  function acknowledgePlayback(call) {
+    if (call.source || call.marker === null || call.socket.readyState !== WebSocket.OPEN) return;
+    call.socket.send(JSON.stringify({type: 'played', marker: call.marker}));
+    call.marker = null;
+  }
+
+  function playReply(call, data) {
+    if (!data.byteLength || data.byteLength % 2 || data.byteLength > 30 * voiceRate * 2) return;
     const context = call.context;
-    if (call.nextStart - context.currentTime > 0.4) {
-      finish(call, 'Playback fell behind. Start a new voice conversation.');
-      return;
-    }
     const pcm = new DataView(data);
-    const audio = context.createBuffer(1, frameSamples, voiceRate);
+    const audio = context.createBuffer(1, data.byteLength / 2, voiceRate);
     const samples = audio.getChannelData(0);
     for (let index = 0; index < samples.length; index += 1) {
       samples[index] = pcm.getInt16(index * 2, true) / 32768;
@@ -56,20 +62,19 @@
     const source = context.createBufferSource();
     source.buffer = audio;
     source.connect(context.destination);
-    call.sources.add(source);
+    call.source = source;
     source.onended = () => {
-      call.sources.delete(source);
       source.disconnect();
+      call.source = null;
+      acknowledgePlayback(call);
     };
-    const startAt = call.nextStart > context.currentTime ? call.nextStart : context.currentTime + 0.06;
-    source.start(startAt);
-    call.nextStart = startAt + audio.duration;
+    source.start();
   }
 
   function handleMessage(call, event) {
     if (active !== call) return;
     if (event.data instanceof ArrayBuffer) {
-      if (event.data.byteLength === frameBytes) playFrame(call, event.data);
+      playReply(call, event.data);
       return;
     }
     const message = JSON.parse(event.data);
@@ -78,16 +83,8 @@
       buttons.hidden = true;
       textForm.hidden = true;
     } else if (message.type === 'playback-end') {
-      const acknowledge = () => {
-        if (active !== call || call.socket.readyState !== WebSocket.OPEN) return;
-        const remaining = (call.nextStart - call.context.currentTime) * 1000;
-        if (remaining > 0 || call.context.state !== 'running') {
-          call.markerTimer = setTimeout(acknowledge, Math.max(20, remaining + 5));
-        } else {
-          call.socket.send(JSON.stringify({type: 'played', marker: message.marker}));
-        }
-      };
-      acknowledge();
+      call.marker = message.marker;
+      acknowledgePlayback(call);
     } else if (message.type === 'turn') {
       if (message.caller) line('Caller', message.caller);
       line('Agent', message.reply);
@@ -117,7 +114,9 @@
     } else if (message.type === 'error') {
       finish(call, message.message);
     } else if (message.type === 'end') {
-      finish(call, ({
+      const booked = message.reason === 'complete' ? 'Booking saved. Voice conversation ended.'
+        : 'Booking saved. The closing audio did not finish.';
+      finish(call, message.booked ? booked : ({
         complete: 'Voice conversation ended.',
         staff: 'The demo flagged this call for staff review.',
         timeout: 'The voice conversation timed out.',
@@ -128,7 +127,7 @@
 
   async function startVoice() {
     if (active || !enabled || busy) return;
-    const call = {sources: new Set(), nextStart: 0, capturing: false};
+    const call = {source: null, marker: null, capturing: false};
     active = call;
     startButton.disabled = true;
     stopButton.hidden = false;
@@ -207,7 +206,9 @@
     } else {
       enabled = true;
       startButton.disabled = false;
-      status.textContent = 'Use headphones and wait until the agent finishes its greeting.';
+      status.textContent = settings.ollama?.model_available === false
+        ? `Ollama at ${settings.ollama.url} cannot see ${settings.ollama.model}. Basic name and number matching is available.`
+        : 'Use headphones and wait until the agent finishes its greeting.';
     }
   }).catch(() => { status.textContent = 'Could not check whether voice is enabled.'; });
 })();

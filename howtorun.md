@@ -41,12 +41,7 @@ Open http://127.0.0.1:8000 and send these as separate turns:
 হ্যাঁ
 ```
 
-A synthetic booking and simulated SMS should appear only after typed confirmation. No SMS or call is sent. The SQLite simulator uses Demo Hospital A. Stop with Ctrl+C. If the seeded dates are stale, use a fresh SQLite file without deleting the existing database:
-
-```bash
-demo_dir=$(mktemp -d)
-DATABASE_URL="sqlite:///$demo_dir/demo.db" STT_BACKEND=mock TTS_BACKEND=mock INTENT_BACKEND=rules python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+A synthetic booking and simulated SMS should appear only after typed confirmation. The SQLite simulator uses Demo Hospital A and refreshes its two demo doctors’ upcoming dates at startup and when checking availability. Keep using the existing database to retain your booking history. Stop with Ctrl+C.
 
 ## 3. Check NVIDIA access
 
@@ -63,13 +58,39 @@ PCI detection only shows that the device is visible. `nvidia-smi` must work and 
 
 ### Browser microphone conversation
 
-The current PC has Bengali-tuned Whisper Medium for microphone input and Piper for spoken replies. Stop the old website with **Ctrl+C** in its terminal, then run:
+This setup uses Bengali-tuned Whisper Medium for microphone input, local Qwen3 for unclear doctor choices, and Piper for spoken replies.
+
+**Terminal 1.** If Ollama is already listening on `11435`, leave it running. Otherwise start it with your user model cache. The system service on `11434` uses a separate cache, so plain `ollama list` can show an empty list.
+
+```bash
+OLLAMA_NO_CLOUD=1 OLLAMA_HOST=127.0.0.1:11435 \
+OLLAMA_MODELS=/home/arghya/.ollama/models ollama serve
+```
+
+**Terminal 2.** Check which models are available. If the list has no `qwen3:4b`, pull it once with the second command.
+
+```bash
+OLLAMA_HOST=127.0.0.1:11435 ollama list
+OLLAMA_HOST=127.0.0.1:11435 ollama pull qwen3:4b
+```
+
+If the model has been idle, you can load it before the first call. This request contains only the model name.
+
+```bash
+curl --max-time 110 -fsS http://127.0.0.1:11435/api/generate \
+  -H 'Content-Type: application/json' \
+  --data '{"model":"qwen3:4b","stream":false,"keep_alive":"15m"}'
+```
+
+Stop any old website with **Ctrl+C** in its terminal. Run the website in terminal 2.
 
 ```bash
 cd /home/arghya/Bangla-Hospital-Agent
 conda activate hospital-agent
 PYTHONPATH=.local/piper-runtime \
 BROWSER_PIPER_MODEL=.local/models/piper-bn/bn_BD-google-medium.onnx \
+INTENT_BACKEND=ollama OLLAMA_MODEL=qwen3:4b \
+OLLAMA_URL=http://127.0.0.1:11435 OLLAMA_TIMEOUT_S=60 \
 WHISPER_MODEL_DIR=.local/models/bengali-whisper-medium-ct2 \
 WHISPER_WITHOUT_TIMESTAMPS=1 BROWSER_VOICE=1 \
 WHISPER_DEVICE=cpu WHISPER_COMPUTE_TYPE=int8 \
@@ -78,11 +99,14 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 \
 ```
 
 1. Open or refresh [127.0.0.1:8000](http://127.0.0.1:8000). Select **Start voice conversation** and allow microphone access.
-2. Wait for **Listening…**, then say “সিরিয়াল বুক করতে চাই” and pause. **Speech detected…** means the app picked up audio. **Transcribing locally…** may last several seconds on CPU.
-3. Use **Type this turn** while the bot is listening if it mishears a name or number. For the demo, you can type `১`, `১`, `নমুনা রোগী`, `২৫`, and `০১০০০০০০০০০` at the corresponding prompts.
-4. Check every detail in the read-back. Use **Confirm booking** after playback if the details are right, or **Cancel booking** if they are wrong. The booking and SMS are both simulated.
+2. Wait for **Listening…**, then say “আমি ডাক্তার নমুনা রহমান এর সিরিয়াল নিতে চাই” to go directly to dates. After the agent lists the doctors, say the full name, “তালিকার নম্বর হল এক”, or “দ্বিতীয় যে ডাক্তার বললেন উনার কাছে যাব”. **Transcribing locally…** may last several seconds on CPU.
+3. Use **Type this turn** while the bot is listening if it mishears a name or number. For the demo, choose date `১` and use `নমুনা রোগী` and `২৫` for name and age. The agent then reads back the appointment for confirmation.
+4. Check every detail in the read-back. Use **Confirm booking** after playback if the details are right, or **Cancel booking** if they are wrong. The app saves the demo booking and simulated SMS in SQLite, then ends the call after the spoken goodbye.
+5. Use **End voice conversation** when you are done asking questions. The browser keeps listening during pauses and after doctor information replies. A provisional slot expires after three minutes. If it expires before you confirm, the agent offers available dates again.
 
 If **Listening…** stays on screen while you speak, check browser microphone permission and the selected input device. Use headphones to reduce echo. If the app detects speech and the transcript is wrong, try a short Bangla phrase or type the next turn. If the microphone button says voice is disabled, check that the old server stopped and the new one started with `BROWSER_VOICE=1`.
+
+`curl http://127.0.0.1:8000/voice/status` should show `"doctor_selection":"ollama"` and `"model_available":true`. The voice panel also reports when the configured daemon cannot see the model. A timeout or invalid choice returns to the regular clarification prompt. Use `INTENT_BACKEND=rules` to run this setup without Ollama.
 
 Chrome completed one synthetic booking with a spoken opening request, typed details and button confirmation. Mixed Bangla-English requests, names and phone digits remain unreliable in the benchmark. This setup runs on loopback using local models. The demo saves the transcript in SQLite and keeps microphone audio in memory during the call. [Benchmark results](docs/voice-benchmark.md#browser-recognition-comparison-on-linux)
 

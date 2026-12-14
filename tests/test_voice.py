@@ -127,6 +127,21 @@ def test_ollama_http_timeout_is_typed(monkeypatch):
         OllamaIntent(LocalSettings()).classify("সিরিয়াল")
 
 
+@pytest.mark.parametrize("content", ['{"choice":"1"}', '{"choice":true}', '{"choice":3}', '{"choice":1,"tenant":"demo-b"}'])
+def test_ollama_doctor_choice_requires_an_allowed_integer(monkeypatch, content):
+    provider = OllamaIntent(LocalSettings())
+
+    def request(method, path, **kwargs):
+        if path == "/api/tags":
+            return {"models": [{"name": "qwen3:4b"}]}
+        assert path == "/api/chat"
+        return {"message": {"content": content}}
+
+    monkeypatch.setattr(provider, "request", request)
+    with pytest.raises(ProviderUnavailable):
+        provider.choose_doctor("ডাক্তারের কাছে যাব", {1: ["নমুনা রহমান"], 2: ["নমুনা দাস"]}, menu_offered=True)
+
+
 class AudioDouble:
     def __init__(self, text):
         self.text = text

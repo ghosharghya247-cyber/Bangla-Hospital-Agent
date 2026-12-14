@@ -13,7 +13,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
 from app import db as legacy
-from app.providers.local import ProviderUnavailable
+from app.providers.local import OllamaIntent, ProviderUnavailable
 from app.voice.domain import VoiceDialogue
 from app.voice.media import BROWSER_RATE, FRAME_MS
 from app.voice.providers import Espeak, Piper, Whisper
@@ -48,20 +48,24 @@ class BrowserPeer:
     def notify(self, kind, **data):
         self.pending.append({"type": kind, **data})
 
-    async def send(self, pcm, *, idle):
+    async def send(self, pcm):
         async with asyncio.timeout(1):
+            if pcm:
+                self.pending.append(pcm)
             while self.pending:
-                await self.socket.send_json(self.pending.popleft())
-            if not idle:
-                await self.socket.send_bytes(pcm)
+                message = self.pending.popleft()
+                if isinstance(message, bytes):
+                    await self.socket.send_bytes(message)
+                else:
+                    await self.socket.send_json(message)
 
-    async def wait_playback(self):
+    async def wait_playback(self, duration):
         self.marker += 1
         self.awaiting = self.marker
         self.played.clear()
         self.notify("playback-end", marker=self.marker)
         try:
-            await asyncio.wait_for(self.played.wait(), 3)
+            await asyncio.wait_for(self.played.wait(), duration + 3)
         finally:
             self.awaiting = None
 
@@ -99,9 +103,10 @@ class BrowserPeer:
             raise ValueError("Invalid browser voice command")
 
 
-def install_browser_voice(app, db, settings, *, enabled, providers=None):
+def install_browser_voice(app, db, settings, *, enabled, dialogue_providers, providers=None):
     live = False
     piper_model = os.getenv("BROWSER_PIPER_MODEL")
+    resolver = dialogue_providers.doctor_resolver
 
     def local_providers():
         synthesis = (Piper(Path(piper_model), rate=BROWSER_RATE) if piper_model else
@@ -111,7 +116,16 @@ def install_browser_voice(app, db, settings, *, enabled, providers=None):
     @app.get("/voice/status", include_in_schema=False)
     def status():
         websocket_ready = providers is not None or any(find_spec(name) for name in ("websockets", "wsproto"))
-        return {"enabled": enabled, "websocket_ready": websocket_ready}
+        result = {"enabled": enabled, "websocket_ready": websocket_ready,
+                  "doctor_selection": "ollama" if resolver is not None else "rules"}
+        if enabled and isinstance(resolver, OllamaIntent):
+            try:
+                resolver.model_info(timeout=2)
+                available = True
+            except ProviderUnavailable:
+                available = False
+            result["ollama"] = {"url": settings.ollama_url, "model": settings.ollama_model, "model_available": available}
+        return result
 
     @app.get("/voice/ui.js", include_in_schema=False)
     def ui():
@@ -139,14 +153,17 @@ def install_browser_voice(app, db, settings, *, enabled, providers=None):
             except ProviderUnavailable as exc:
                 await socket.send_json({"type": "error", "message": str(exc)})
                 return
-            domain = VoiceDialogue(db, "demo-a", None, storage=legacy)
+            classifier = dialogue_providers.classifier if resolver is not None else None
+            domain = VoiceDialogue(db, "demo-a", None, classifier=classifier, doctor_resolver=resolver, storage=legacy)
             peer = BrowserPeer(socket)
-            reason = await CallSession(
-                str(uuid4()), peer, domain, speech, synthesis, None, observer=peer, idle_seconds=12,
+            session = CallSession(
+                str(uuid4()), peer, domain, speech, synthesis, None, observer=peer,
+                idle_seconds=None, max_seconds=None,
                 rate=BROWSER_RATE, quiet_ms=600,
-            ).run()
+            )
+            reason = await session.run()
             if reason != "disconnect":
-                await socket.send_json({"type": "end", "reason": reason})
+                await socket.send_json({"type": "end", "reason": reason, "booked": session.outcome == "BOOKED"})
         except (WebSocketDisconnect, OSError):
             pass
         finally:

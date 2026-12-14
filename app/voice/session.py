@@ -66,6 +66,7 @@ class CallSession:
         self.events = asyncio.Queue(maxsize=2)
         self.version = 0
         self.stage = "intent"
+        self.outcome = "OPEN"
         self.confirm_ready = False
         self.text_ready = False
         self.confirmation_reply = ""
@@ -88,17 +89,18 @@ class CallSession:
             self.observer.notify(kind, **data)
 
     async def transmitter(self):
-        # AudioSocket uses paced frames. Silence keeps the PBX socket alive while providers run.
+        # AudioSocket uses paced frames. The browser schedules each full reply locally.
         loop = asyncio.get_running_loop()
         tick = loop.time()
         while True:
-            chunk = self.pcm[self.cursor:self.cursor + self.frame_bytes]
+            end = self.cursor + self.frame_bytes if self.observer is None else len(self.pcm)
+            chunk = self.pcm[self.cursor:end]
             current = self.version
-            frame = chunk.ljust(self.frame_bytes, b"\x00") if chunk else self.silence
             if self.observer is None:
+                frame = chunk.ljust(self.frame_bytes, b"\x00") if chunk else self.silence
                 await self.peer.send(frame)
             else:
-                await self.peer.send(frame, idle=not chunk)
+                await self.peer.send(chunk)
             if chunk:
                 if self.recording is not None:
                     self.recording.add(1, chunk, self.offset())
@@ -192,12 +194,13 @@ class CallSession:
         self.pcm = pcm
         await self.delivered.wait()
         if self.observer is not None and version == self.version:
-            await self.observer.wait_playback()
+            await self.observer.wait_playback(len(pcm) / (self.rate * 2))
         if version == self.version:
             self.pcm = b""
             self.confirm_ready = arm
             self.text_ready = self.observer is not None and self.stage not in {"confirm", "done"}
-            self.notify("listening", confirm=arm)
+            if self.stage != "done":
+                self.notify("listening", confirm=arm)
 
     async def listen(self):
         while True:
@@ -274,13 +277,18 @@ class CallSession:
             if event.kind == "speech" and not text:
                 self.notify("recognition-missed")
             self.text_ready = False
+            interpreted = None
+            if self.domain.doctor_resolver is not None and self.stage in {"intent", "doctor"}:
+                interpreted = await asyncio.to_thread(self.domain.interpret, self.cid, text)
+                if event.version != self.version:
+                    continue
             previous = self.stage
             result = await database_call(
                 self.domain.turn, self.cid, text, self.offset(),
                 caller_offset_ms=event.offset if event.started_at is None else event.started_at,
-                confirm_key=event.kind == "confirm",
+                confirm_key=event.kind == "confirm", interpreted=interpreted,
             )
-            self.stage = result["stage"]
+            self.stage, self.outcome = result["stage"], result["outcome"]
             if self.stage == "confirm":
                 if previous != "confirm":
                     self.confirmation_reply = result["reply"]

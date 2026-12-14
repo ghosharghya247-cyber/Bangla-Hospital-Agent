@@ -1,7 +1,7 @@
 """Conservative normalization for the demo's structured fields."""
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 _DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
@@ -17,13 +17,40 @@ _CARDINALS = """
 আশি একাশি বিরাশি তিরাশি চুরাশি পঁচাশি ছিয়াশি সাতাশি আটাশি ঊননব্বই
 নব্বই একানব্বই বিরানব্বই তিরানব্বই চুরানব্বই পঁচানব্বই ছিয়ানব্বই সাতানব্বই আটানব্বই নিরানব্বই
 """
-_NUMBERS = {unicodedata.normalize("NFC", word): i for i, word in enumerate(_CARDINALS.split())}
+_NUMBER_WORDS = unicodedata.normalize("NFC", _CARDINALS).split()
+_NUMBERS = {word: i for i, word in enumerate(_NUMBER_WORDS)}
 _NUMBERS.update({"জিরো": 0, "দুই": 2, "একশ": 100, "একশো": 100, "শত": 100})
 _MONTHS = "জানুয়ারি ফেব্রুয়ারি মার্চ এপ্রিল মে জুন জুলাই আগস্ট সেপ্টেম্বর অক্টোবর নভেম্বর ডিসেম্বর"
 _MONTH_NAMES = unicodedata.normalize("NFC", _MONTHS).split()
 _MONTH_PATTERN = "|".join(_MONTH_NAMES)
 _YES = {"হ্যাঁ", "হ্যা", "জি", "yes", "confirm", "নিশ্চিত"}
 _NO = {"না", "no", "cancel", "বাতিল"}
+
+
+def spoken_number(number: int) -> str:
+    if 0 <= number < 100:
+        return _NUMBER_WORDS[number]
+    if 100 <= number < 1000:
+        hundreds, remainder = divmod(number, 100)
+        prefix = f"{_NUMBER_WORDS[hundreds]}শো"
+    elif 1000 <= number < 10000:
+        thousands, remainder = divmod(number, 1000)
+        prefix = f"{_NUMBER_WORDS[thousands]} হাজার"
+    else:
+        return str(number)
+    return f"{prefix} {spoken_number(remainder)}" if remainder else prefix
+
+
+def spoken_appointment(iso_date: str, arrival: str) -> str:
+    when = datetime.fromisoformat(f"{iso_date}T{arrival}")
+    period = next(label for end, label in (
+        (5, "রাত"), (6, "ভোর"), (12, "সকাল"), (15, "দুপুর"),
+        (18, "বিকেল"), (20, "সন্ধ্যা"), (24, "রাত"),
+    ) if when.hour < end)
+    clock = f"{period} {spoken_number(when.hour % 12 or 12)}টা"
+    if when.minute:
+        clock += f" {spoken_number(when.minute)} মিনিট"
+    return f"{spoken_number(when.day)} {_MONTH_NAMES[when.month - 1]} {spoken_number(when.year)}, {clock}"
 
 
 def normalize_digits(text: str) -> str:
@@ -50,6 +77,13 @@ def normalize_number(text: str) -> int | None:
             if multiplier in range(1, 10) and remainder is not None and remainder < unit:
                 return multiplier * unit + remainder
     return None
+
+
+def normalize_menu_number(text: str) -> int | None:
+    value = field_text(text).casefold().rstrip("?!।.").strip().removeprefix("তালিকার ")
+    value = re.sub(r"^(?:নম্বর(?:টা|টি)?|নাম্বার|number|option)(?: (?:হল|হলো|হচ্ছে|is))?[ :]+", "", value)
+    value = re.sub(r" (?:নম্বর|নাম্বার)$", "", value)
+    return normalize_number(value)
 
 
 def normalize_phone(text: str) -> str | None:
